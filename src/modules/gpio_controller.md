@@ -8,12 +8,12 @@ Total usage: 3 input and 1 output
 
 Remaining:
 7 output, 8 bidirectional, 5 input.
-7 output, 8 bidirectional, 4 input.
 
-GPIO numberting
-Pin 0-3: input
-Pins 4-11: bidirectional
-Pins 12-15: output
+GPIO numbering
+
+- GPIO 0–4 are input-only.
+- GPIO 5–12 are bidirectional.
+- GPIO 13–19 are output-only.
 
 ## Runtime Pin handling logic
 1. GPIO controller takes 3 control signals signaling if the instr sets a pindir, performs a read, or a write

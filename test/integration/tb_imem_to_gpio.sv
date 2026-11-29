@@ -22,7 +22,7 @@
 //   * instruction memory: the IHP 64x16 SRAM model, preloaded with $readmemh
 //     from the assembler's hex image of each program (pio_programs/*.pio);
 //   * TX and RX FIFOs: fifo.sv;
-//   * GPIO: gpio_controller.sv with its default pin map (GPIO 0-3 input only,
+//   * GPIO: gpio_controller.sv with the 16-bit pin map (GPIO 0-3 input only,
 //     4-11 bidirectional, 12-15 output only). The pads loop back: a driven
 //     pad reads its own level, other pads read ext_in.
 // IRQ flags are still a testbench model (there is no IRQ block yet).
@@ -178,7 +178,9 @@ module tb_imem_to_gpio;
     assign rx_level = rx_wptr - rx_rptr;
     assign rx_full = (rx_level == 3'(DEPTH));
 
-    gpio_controller #(.DATA_WIDTH(W)) u_gpio (  // default pin map
+    gpio_controller #(
+        .IN_ONLY(16'h000F), .BIDIR(16'h0FF0), .OUT_ONLY(16'hF000),
+        .DATA_WIDTH(W)) u_gpio (
         .clk(clk),
         .rst(rst),
         .pins_we(pins_we),
@@ -425,15 +427,15 @@ module tb_imem_to_gpio;
         host_tx_we = 0;
     endtask
 
-    // Host reads a word from the RX FIFO (takes one cycle). d_out is
-    // registered: it holds the popped word after the edge.
+    // The RX FIFO exposes its head combinationally. Sample it before the
+    // read edge advances the pointer.
     task automatic rx_get(output [W-1:0] w);
         if (rx_level == 3'd0)
             $fatal(1, "RX FIFO underflow in testbench");
+        w = rx_dout;
         host_rx_re = 1;
         step(1);
         host_rx_re = 0;
-        w = rx_dout;
     endtask
 
     // Write a word into the RX FIFO from the testbench (SM not running).
