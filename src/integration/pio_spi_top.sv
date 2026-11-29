@@ -39,7 +39,7 @@ module pio_spi_top #(
     parameter int FIFO_DEPTH      = 4,
     parameter int IMEM_XFER_CNT   = 40,      // 32 program slots + 8 config words
     parameter int SYNC_STAGES     = 2,       // must match spi_slave's
-    // GPIO pin map (gpio_controller defaults)
+    // GPIO pin map for the 16-bit SPI integration
     parameter logic [DATA_WIDTH-1:0] IN_ONLY  = 16'h000F,
     parameter logic [DATA_WIDTH-1:0] BIDIR    = 16'h0FF0,
     parameter logic [DATA_WIDTH-1:0] OUT_ONLY = 16'hF000,

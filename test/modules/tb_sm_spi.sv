@@ -80,7 +80,9 @@ module tb_sm_spi;
         .irq_flags(8'd0), .irq_set(irq_set), .irq_clr(irq_clr)
     );
 
-    gpio_controller #(.DATA_WIDTH(W), .SAFE_OUT(16'h0080)) u_gpio (
+    gpio_controller #(
+        .IN_ONLY(16'h000F), .BIDIR(16'h0FF0), .OUT_ONLY(16'hF000),
+        .DATA_WIDTH(W), .SAFE_OUT(16'h0080)) u_gpio (
         .clk(clk), .rst(rst),
         .pins_we(pins_we), .pins_wdata(pins_wdata),
         .dirs_we(dirs_we), .dirs_wdata(dirs_wdata), .pins_re(pins_re),
