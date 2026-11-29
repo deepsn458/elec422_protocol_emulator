@@ -39,7 +39,10 @@ INT_COCOTB_TARGETS = $(addprefix cocotb_int_,$(INT_COCOTB_NAMES))
 # A module simulation runs each time it is requested, but recompiles only when
 # its testbench or DUT changes.
 $(MODULE_SIM_TARGETS): sim_tb_%: $(SIM_OUTPUTS)/modules/sv/%.$(WAVEFORM_EXT).vvp
-	vvp $< $(FST)
+	vvp $< $(FST) $(VVP_ARGS)
+
+# Run-time arguments for tests that load a program image.
+sim_tb_sm_spi: VVP_ARGS = +HEX=$(MODULE_DIR)/programs/spi_controller.hex
 
 $(SIM_OUTPUTS)/modules/sv/%.$(WAVEFORM_EXT).vvp: $(MODULE_DIR)/tb_%.sv $(SRC_DIR)/modules/%.sv
 	mkdir -p $(@D)
@@ -54,6 +57,17 @@ $(SM_SIM_EXES): $(SIM_OUTPUTS)/modules/sv/%.$(WAVEFORM_EXT).vvp: $(MODULE_DIR)/t
 $(SIM_OUTPUTS)/modules/sv/sm_uart.$(WAVEFORM_EXT).vvp: $(MODULE_DIR)/tb_sm_uart.sv $(SRC_DIR)/modules/sm_no_smx_instr.sv $(SM_SUBMODULE_SOURCES)
 	mkdir -p $(@D)
 	iverilog -g2012 -DSV_TEST -DTB_DUMPFILE=\"$(SIM_OUTPUTS)/modules/sv/sm_uart.$(WAVEFORM_EXT)\" -s tb_sm_uart -o $@ $^
+
+# The I2C testbench also runs on sm_no_smx_instr (there is no sm_i2c.sv).
+$(SIM_OUTPUTS)/modules/sv/sm_i2c.$(WAVEFORM_EXT).vvp: $(MODULE_DIR)/tb_sm_i2c.sv $(SRC_DIR)/modules/sm_no_smx_instr.sv $(SM_SUBMODULE_SOURCES)
+	mkdir -p $(@D)
+	iverilog -g2012 -DSV_TEST -DTB_DUMPFILE=\"$(SIM_OUTPUTS)/modules/sv/sm_i2c.$(WAVEFORM_EXT)\" -s tb_sm_i2c -o $@ $^
+
+# The SPI testbench runs on sm_no_smx_instr with the real FIFOs, GPIO
+# controller and SPI slave (there is no sm_spi.sv).
+$(SIM_OUTPUTS)/modules/sv/sm_spi.$(WAVEFORM_EXT).vvp: $(MODULE_DIR)/tb_sm_spi.sv $(SRC_DIR)/modules/sm_no_smx_instr.sv $(SM_SUBMODULE_SOURCES) $(addprefix $(SRC_DIR)/modules/,fifo.sv gpio_controller.sv spi_slave.sv)
+	mkdir -p $(@D)
+	iverilog -g2012 -DSV_TEST -DTB_DUMPFILE=\"$(SIM_OUTPUTS)/modules/sv/sm_spi.$(WAVEFORM_EXT)\" -s tb_sm_spi -o $@ $^
 
 # Use the vendor functional view for SRAM tests; the RTL file is a synthesis stub.
 $(SIM_OUTPUTS)/modules/sv/ihp_sram.$(WAVEFORM_EXT).vvp: $(MODULE_DIR)/tb_ihp_sram.sv $(SRAM_MODEL_SOURCES)

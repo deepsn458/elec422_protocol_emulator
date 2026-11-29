@@ -1,0 +1,61 @@
+; SPI controller: mode 0 (CPOL=0, CPHA=0), 8 bits, MSB first, full duplex.
+; One TX FIFO word starts one byte transaction. CS_N rises between bytes.
+;
+; GPIO 4 = MISO
+; GPIO 5 = MOSI
+; GPIO 6 = SCK
+; GPIO 7 = CS_N
+;
+; The GPIO controller maps GPIOs 4..7 as bidirectional pads.
+; This program sets GPIO 4 to input and GPIOs 5..7 to output.
+;
+; FIFO format for DATA_WIDTH=16: enqueue a byte in bits [15:8].
+; For example, 0xA500 sends 0xA5, MSB first.
+; Read each received byte from RX FIFO bits [7:0]. Send a dummy byte to read.
+; Drain RX even during transmit-only use; a full RX FIFO pauses after CS_N rises.
+;
+; References: RP2040 datasheet section 3.6.1 and the linked spi_cpha0 example.
+; Adapted to our assembler, explicit FIFO transfers, and automatic chip select.
+
+.program spi_controller
+
+; CLKDIV.INT=4, FRAC=0: state-machine frequency = input clock / 4.
+.set_clkdiv    0x00040000
+; The assembler fills WRAP_BOTTOM, WRAP_TOP, and side-set mode fields.
+.set_execctrl  0x00000000
+; PULL_THRESH=8, PUSH_THRESH=8, shift left in both directions.
+; AUTOPULL=0 and AUTOPUSH=0: PULL and PUSH below control the FIFO transfers.
+.set_shiftctrl 0x10800000
+; SET_COUNT=4, OUT_COUNT=1, IN_BASE=4, SIDESET_BASE=6, SET_BASE=4, OUT_BASE=5.
+; The assembler fills SIDESET_COUNT from .side_set, including the opt bit.
+.set_pinctrl   0x10121885
+
+; Side data bit 0 controls SCK (GPIO 6), bit 1 controls CS_N (GPIO 7).
+; side 2 = idle (CS_N=1, SCK=0).
+; side 0 = selected, clock low. side 1 = selected, clock high.
+; Two data bits plus the optional enable leave two delay bits (0..3).
+.side_set 2 opt
+
+; Initialise pin levels before enabling output drivers.
+    set pins, 8        side 2     ; Address 0: MOSI=0, SCK=0, CS_N=1.
+    set pindirs, 14     side 2     ; Address 1: GPIO 4 input; GPIOs 5..7 outputs.
+
+.wrap_target
+transaction:
+    pull block         side 2     ; Address 2: wait for TX data while idle.
+    mov isr, null      side 2     ; Address 3: clear the receive accumulator.
+    set x, 7           side 0 [1] ; Address 4: select slave and initialise 8-bit loop.
+
+bitloop:
+    out pins, 1        side 0 [2] ; Address 5: output next MOSI bit; clock low for 3 cycles.
+    in pins, 1         side 1 [1] ; Address 6: raise SCK and sample MISO; 2 cycles.
+    jmp x-- bitloop    side 1     ; Address 7: keep SCK high for 1 more cycle.
+
+    nop                side 0 [1] ; Address 8: final falling edge; CS_N stays low for 2 cycles.
+    nop                side 2 [1] ; Address 9: release CS_N; idle for at least 2 cycles.
+    push block         side 2     ; Address 10: deliver RX byte, then wrap to address 2.
+.wrap
+
+; Each bit has three low and three high state-machine cycles.
+; SCK frequency during a byte = input clock / (4 * 6) = input clock / 24.
+; The assembler pads addresses 11..31 and appends the 8 config halfwords.

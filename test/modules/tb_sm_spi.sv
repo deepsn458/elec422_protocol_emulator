@@ -311,17 +311,20 @@ module tb_sm_spi;
         check(spi_sck, 0, "Idle SCK");
     endtask
 
-    task automatic check_frames(input int count, input logic [7:0] expected [0:7]);
+    logic [7:0] pattern [0:7];
+    logic [7:0] response [0:7];
+
+    // Checks the first `count` frames against `pattern`. (Icarus can't pass
+    // an unpacked array to a task, so the expected bytes come from the
+    // module-level array; every test sends `pattern`.)
+    task automatic check_frames(input int count);
         check(frame_count, count, "Completed chip selections");
         check(slave_count, count, "Slave-decoded words");
         for (int index = 0; index < count; index++) begin
-            check(wire_bytes[index], expected[index], $sformatf("MOSI byte %0d", index));
-            check(slave_bytes[index], expected[index], $sformatf("Slave byte %0d", index));
+            check(wire_bytes[index], pattern[index], $sformatf("MOSI byte %0d", index));
+            check(slave_bytes[index], pattern[index], $sformatf("Slave byte %0d", index));
         end
     endtask
-
-    logic [7:0] pattern [0:7];
-    logic [7:0] response [0:7];
 
     task automatic test_full_duplex(input logic [23:0] divisor);
         logic [7:0] received;
@@ -338,7 +341,7 @@ module tb_sm_spi;
         end
         wait_idle();
         step(12);
-        check_frames(8, pattern);
+        check_frames(8);
         check(rx_level, 0, "No extra receive words");
         $display("PASS full_duplex divisor=%h", divisor);
     endtask
@@ -363,7 +366,7 @@ module tb_sm_spi;
         join
         wait_idle();
         step(12);
-        check_frames(8, pattern);
+        check_frames(8);
         check(rx_level, 0, "Loopback RX drained");
         $display("PASS queued_loopback");
     endtask
@@ -402,7 +405,7 @@ module tb_sm_spi;
         check(received, 8'h96, "Transfer after RX-full recovery");
         wait_idle();
         step(12);
-        check_frames(6, pattern);
+        check_frames(6);
         check(rx_level, 0, "RX-full recovery drained all words");
         $display("PASS rx_full_block_and_recover");
     endtask
