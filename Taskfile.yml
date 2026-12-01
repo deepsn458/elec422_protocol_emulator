@@ -2,6 +2,10 @@ version: '3'
 
 vars:
   DOCKER_IMAGE: elec422-protocol-emulator:dev
+  # Always use the x86 image. On ARM hosts (Apple Silicon) there is no prebuilt
+  # klayout package, so pip would compile it from source (slow, and can run
+  # out of memory); the x86 image runs under emulation instead.
+  DOCKER_PLATFORM: linux/amd64
   DOCKER_CLI:
     sh: |
       if docker info >/dev/null 2>&1; then
@@ -27,14 +31,14 @@ tasks:
   docker:build:
     desc: Build the development container image
     cmds:
-      - '"{{.DOCKER_CLI}}" build -f .devcontainer/Dockerfile -t {{.DOCKER_IMAGE}} .'
+      - '"{{.DOCKER_CLI}}" build --platform {{.DOCKER_PLATFORM}} -f .devcontainer/Dockerfile -t {{.DOCKER_IMAGE}} .'
 
   docker:run:
     desc: Open a shell with the development tools active
     interactive: true
     cmds:
       - >-
-        "{{.DOCKER_CLI}}" run --rm -it --memory=10GB
+        "{{.DOCKER_CLI}}" run --platform {{.DOCKER_PLATFORM}} --rm -it --memory=10GB
         --mount 'type=bind,source={{.MOUNT_SOURCE}},target=/workspace'
         -w /workspace {{.DOCKER_IMAGE}}
         bash -c 'source /ttsetup/venv/bin/activate && exec bash -i'

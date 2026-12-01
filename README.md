@@ -41,6 +41,12 @@ The default command also runs SystemVerilog module tests discovered in `test/mod
 
 Use `exit` to leave the container. See [test/README.md](test/README.md) for more simulation options.
 
+### Notes for macOS / Apple Silicon
+
+- **Homebrew's `task` is the wrong program.** It installs Taskwarrior (a to-do list app), which answers `task docker:build` with "No matches." Install the Task runner instead: `brew uninstall task && brew install go-task`, then check that `task --version` prints `Task version: ...`.
+- **Start Docker Desktop first** (`open -a Docker`). If Docker isn't running, `task` fails on the `docker info` check with "exit status 1".
+- **The image is always x86 (`linux/amd64`).** On Apple Silicon it runs under emulation, because there is no prebuilt ARM klayout package and compiling it can run out of memory. For speed, enable **Settings → General → Use Rosetta for x86_64/amd64 emulation on Apple Silicon** in Docker Desktop.
+
 ## Set up your Verilog project
 
 1. Add your Verilog files to the `src` folder.
