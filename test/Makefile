@@ -33,8 +33,14 @@ INT_SIM_TARGETS = $(addprefix sim_int_,$(INT_NAMES))
 INT_COCOTB_NAMES = $(filter $(INT_NAMES),$(patsubst test_%.py,%,$(notdir $(wildcard $(INT_DIR)/test_*.py))))
 INT_COCOTB_TARGETS = $(addprefix cocotb_int_,$(INT_COCOTB_NAMES))
 
+# Top-level tests: the SPI host model (spi_master) driving pio_spi_top.
+# Testbenches live in test/top/; sim_top_<name> runs test/top/tb_<name>.sv.
+TOP_DIR = $(CURDIR)/top
+TOP_NAMES = $(patsubst tb_%.sv,%,$(notdir $(wildcard $(TOP_DIR)/tb_*.sv)))
+TOP_SIM_TARGETS = $(addprefix sim_top_,$(TOP_NAMES))
+
 .DEFAULT_GOAL := all
-.PHONY: all $(MODULE_SIM_TARGETS) $(MODULE_COCOTB_TARGETS) $(INT_SIM_TARGETS) $(INT_COCOTB_TARGETS)
+.PHONY: all $(MODULE_SIM_TARGETS) $(MODULE_COCOTB_TARGETS) $(INT_SIM_TARGETS) $(INT_COCOTB_TARGETS) $(TOP_SIM_TARGETS)
 
 # A module simulation runs each time it is requested, but recompiles only when
 # its testbench or DUT changes.
@@ -121,6 +127,18 @@ $(SIM_OUTPUTS)/integration/sv/pio_spi_top.$(WAVEFORM_EXT).vvp: $(INT_DIR)/tb_pio
 		-DHEX_DIR=\"$(ASM_OUTPUTS)/generated\" \
 		$(RTL_LIB_ARGS) -s tb_pio_spi_top -o $@ $< $(SRAM_MODEL_SOURCES)
 
+# A top-level simulation compiles its testbench with the RTL library
+# directories and the IHP SRAM functional model, like the integration tests.
+# At run time it loads test/top/programs/<name>.hex (assembled from
+# test/top/assembly/<name>.pio) and sends it to the chip over SPI.
+$(TOP_SIM_TARGETS): sim_top_%: $(SIM_OUTPUTS)/top/sv/%.$(WAVEFORM_EXT).vvp $(TOP_DIR)/programs/%.hex
+	vvp $< $(FST) +HEX=$(TOP_DIR)/programs/$*.hex
+
+$(SIM_OUTPUTS)/top/sv/%.$(WAVEFORM_EXT).vvp: $(TOP_DIR)/tb_%.sv $(wildcard $(TOP_DIR)/*.svh) $(INT_DIR)/sm_tb_common.svh $(RTL_LIB_SOURCES) $(SRAM_MODEL_SOURCES)
+	mkdir -p $(@D)
+	iverilog -g2012 -DSV_TEST -DFUNCTIONAL -DTB_DUMPFILE=\"$(SIM_OUTPUTS)/top/sv/$*.$(WAVEFORM_EXT)\" \
+		$(RTL_LIB_ARGS) -I$(TOP_DIR) -s tb_$* -o $@ $< $(SRAM_MODEL_SOURCES)
+
 $(INT_COCOTB_TARGETS): cocotb_int_%:
 	$(MAKE) --no-print-directory FLOW=cocotb INTEGRATION_NAME=$* sim
 	test -f $(SIM_OUTPUTS)/integration/cocotb/$*/results.xml
@@ -204,7 +222,7 @@ ifeq ($(FLOW),sv)
 SV_BUILD = $(SIM_BUILD)
 SV_EXE = $(SV_BUILD)/sim.$(WAVEFORM_EXT).vvp
 
-all: $(MODULE_SIM_TARGETS) $(INT_SIM_TARGETS) $(SV_EXE)
+all: $(MODULE_SIM_TARGETS) $(INT_SIM_TARGETS) $(TOP_SIM_TARGETS) $(SV_EXE)
 	vvp $(SV_EXE) $(FST)
 
 $(SV_EXE): $(VERILOG_SOURCES)
@@ -224,7 +242,7 @@ endif
 # those are the only requested goals.
 ifeq ($(strip $(MAKECMDGOALS)),)
 include $(shell cocotb-config --makefiles)/Makefile.sim
-else ifneq ($(filter-out sim_tb_% sim_int_%,$(MAKECMDGOALS)),)
+else ifneq ($(filter-out sim_tb_% sim_int_% sim_top_%,$(MAKECMDGOALS)),)
 include $(shell cocotb-config --makefiles)/Makefile.sim
 endif
 

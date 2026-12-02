@@ -1,0 +1,57 @@
+; SPI controller for the top-level test (test/top/tb_spi.sv): mode 0
+; (CPOL = 0, CPHA = 0), 8 bits, MSB first, full duplex. Adapted from
+; test/modules/assembly/spi_controller.pio for pio_spi_top.
+;
+; GPIO 4 = MISO (input), 5 = MOSI, 6 = SCK, 7 = CS_N (outputs).
+; One TX FIFO word starts one byte transaction; CS_N rises between bytes.
+;
+; Two changes from the module program, both forced by pio_spi_top:
+;   * TX FIFO word: {VALID, byte, 7'b0}, shifted out MSB first. Every SPI
+;     frame the host sends pushes a TX word, including frames that only
+;     read, so 0x0000 (VALID = 0) is a no-op: pulled and skipped, with no
+;     chip select. ("out x, 1" + "jmp !x", 2 extra instructions.)
+;   * RX FIFO word: {8'hFF, byte}. "mov isr, ~null" replaces "mov isr, null",
+;     so a received 0x00 is never read as 0 (pio_spi_top returns 0 when the
+;     RX FIFO is empty). Same instruction count, same bus timing.
+;
+; Regenerate: python3 src/assembler/pio_assembler.py test/top/assembly/spi.pio -o test/top/programs/spi.hex
+
+.program spi
+
+; CLKDIV.INT = 4. The testbench overrides CLKDIV per test.
+.set_clkdiv    0x00040000
+; The assembler fills WRAP_BOTTOM, WRAP_TOP and the side-set fields.
+.set_execctrl  0x00000000
+; PULL_THRESH = 8, PUSH_THRESH = 8, shift left (MSB first) both ways.
+.set_shiftctrl 0x10800000
+; SET_COUNT = 4, OUT_COUNT = 1, IN_BASE = 4, SIDESET_BASE = 6, SET_BASE = 4,
+; OUT_BASE = 5. The assembler fills SIDESET_COUNT.
+.set_pinctrl   0x10121885
+
+; Side bit 0 = SCK (GPIO 6), bit 1 = CS_N (GPIO 7).
+; side 2 = idle (CS_N = 1, SCK = 0); side 0 = selected, SCK low;
+; side 1 = selected, SCK high.
+.side_set 2 opt
+
+    set pins, 8        side 2     ; MOSI = 0, SCK = 0, CS_N = 1
+    set pindirs, 14    side 2     ; GPIO 4 input; 5..7 outputs
+
+.wrap_target
+transaction:
+    pull block         side 2     ; wait for a TX word while idle
+    out x, 1           side 2     ; X = VALID
+    jmp !x, transaction side 2    ; no-op word: back to pull, CS_N stays high
+    mov isr, ~null     side 2     ; RX marker
+    set x, 7           side 0 [1] ; select the peripheral; 8-bit loop
+
+bitloop:
+    out pins, 1        side 0 [2] ; next MOSI bit; SCK low for 3 cycles
+    in pins, 1         side 1 [1] ; raise SCK and sample MISO; 2 cycles
+    jmp x--, bitloop   side 1     ; SCK high for 1 more cycle
+
+    nop                side 0 [1] ; final falling edge; CS_N low 2 more cycles
+    nop                side 2 [1] ; release CS_N; idle at least 2 cycles
+    push block         side 2     ; deliver the RX word, then wrap to pull
+.wrap
+
+; Each bit has 3 SCK-low and 3 SCK-high SM cycles.

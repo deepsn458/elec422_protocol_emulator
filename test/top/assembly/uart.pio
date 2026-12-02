@@ -1,0 +1,84 @@
+; Full-duplex UART for the top-level test (test/top/tb_uart.sv).
+; Adapted from test/modules/tb_sm_uart.sv for pio_spi_top.
+;
+; GPIO 6 = TX (bidirectional pad), GPIO 2 = RX (input-only pad).
+; One SM transmits and receives at the same time. A UART bit is 3 slots of
+; 4 SM cycles; every slot outputs one TX sample ("pull ifempty noblock" +
+; "out pins, 1"), so TX never stops while RX is being decoded.
+;
+; TX FIFO word (16 bits, shifted out LSB first): 16 line samples. The host
+; sends a byte as 2 words, low half first: start bit, 8 data bits LSB first
+; and a stop bit, each repeated 3 times, then 2 padding 1s (32 samples).
+; 0xFFFF is 16 high samples, an idle line: the host sends it in frames that
+; only read.
+;
+; RX FIFO word: {byte, 8'hFF}. "mov isr, ~null" fills ISR with ones before
+; each frame, so a received 0x00 is never read as 0 (pio_spi_top returns 0
+; when the RX FIFO is empty). A low stop bit sets IRQ 4 and pushes nothing.
+;
+; NOTE: the assembler currently emits NOP for "irq" (reserved), so slot 26
+; is A042 instead of C014 and the framing-error flag is not raised. The
+; testbench accepts either word and only checks the flag when slot 26 holds
+; the IRQ instruction. See test/integration/assembler_test.py (XFAIL).
+;
+; Regenerate: python3 src/assembler/pio_assembler.py test/top/assembly/uart.pio -o test/top/programs/uart.hex
+
+.program uart
+
+; CLKDIV.INT = 3. The testbench overrides CLKDIV per test (it must be >= 2.5).
+.set_clkdiv    0x00030000
+; JMP_PIN = 2 (RX). The assembler fills WRAP_TOP / WRAP_BOTTOM.
+.set_execctrl  0x02000000
+; PULL_THRESH = 16, PUSH_THRESH = 8, shift right (LSB first) both ways.
+.set_shiftctrl 0x208C0000
+; SET_COUNT = 1, OUT_COUNT = 1, IN_BASE = 2, SET_BASE = 6, OUT_BASE = 6.
+.set_pinctrl   0x041100C6
+
+; Init, runs once. Drive TX high before making it an output.
+    set pins, 1
+    set pindirs, 1
+    mov x, ~null            ; X = idle word for empty-FIFO pulls
+push_byte:
+    push iffull noblock     ; good frame: push the byte (no-op at init)
+idle:
+    pull ifempty noblock    ; idle slot: TX, then poll RX for a start bit
+    out pins, 1
+    jmp pin, idle [1]
+
+; Start bit seen. One slot sets the bit counter and the RX marker.
+    pull ifempty noblock
+    out pins, 1
+    set y, 7
+    mov isr, ~null          ; marker: RX word = {byte, 8'hFF}
+
+; Bit loop, 3 slots per bit; the bit is sampled in the third.
+bitloop:
+    pull ifempty noblock
+    out pins, 1 [2]
+    pull ifempty noblock
+    out pins, 1 [2]
+    pull ifempty noblock
+    out pins, 1
+    in pins, 1
+    jmp y--, bitloop
+
+; Stop bit: two slots, then check the line in the third.
+    pull ifempty noblock
+    out pins, 1 [2]
+    pull ifempty noblock
+    out pins, 1 [2]
+    pull ifempty noblock
+    out pins, 1
+    jmp pin, push_byte      ; stop bit high: good frame
+    irq 4 rel               ; framing error
+
+; Wait for the line to go high again.
+.wrap_target
+    pull ifempty noblock
+    out pins, 1
+    jmp pin, idle [1]
+.wrap
+
+; Unused slots: self-jumps, never reached.
+    jmp 30
+    jmp 31

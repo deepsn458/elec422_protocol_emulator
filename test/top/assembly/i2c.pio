@@ -1,0 +1,84 @@
+; I2C controller for the top-level test (test/top/tb_i2c.sv).
+; Adapted from test/modules/tb_sm_i2c.sv for pio_spi_top.
+;
+; GPIO 4 = SDA, GPIO 5 = SCL, both open drain: the program only ever drives
+; them low, by setting pindirs (output level 0), and releases them by
+; clearing pindirs. Side-set drives SCL's pindir.
+;
+; TX FIFO word (command), shifted out MSB first:
+;   [15] VALID  1 = command; 0 = no-op (pulled and skipped, nothing on the bus)
+;   [14] START  START (or repeated START) before the byte
+;   [13:6] DATA byte for SDA, MSB first (0xFF releases SDA to read a byte)
+;   [5]  ACK    9th bit: 1 releases SDA (writes: target ACKs; reads: NAK),
+;               0 = controller ACK
+;   [4]  STOP   STOP after the byte
+;   [3:0]       unused
+; The host sends 0x0000 in frames that only read (every SPI frame pushes a
+; TX word).
+;
+; RX FIFO word: {7'h7F, byte on SDA, ACK bit}. "mov isr, ~null" fills ISR
+; with ones first, so a result is never 0 (pio_spi_top returns 0 when the
+; RX FIFO is empty).
+;
+; Regenerate: python3 src/assembler/pio_assembler.py test/top/assembly/i2c.pio -o test/top/programs/i2c.hex
+
+.program i2c
+
+; CLKDIV.INT = 1. The testbench overrides CLKDIV per test.
+.set_clkdiv    0x00010000
+; JMP_PIN = 5 (SCL). The assembler fills SIDE_EN, SIDE_PINDIR and wrap.
+.set_execctrl  0x05000000
+; PULL_THRESH = 16, PUSH_THRESH = 16, shift left (MSB first) both ways.
+.set_shiftctrl 0x21000000
+; SET_COUNT = 2, OUT_COUNT = 1, IN_BASE = 4, SIDESET_BASE = 5,
+; SET_BASE = 4, OUT_BASE = 4. The assembler fills SIDESET_COUNT.
+.set_pinctrl   0x08121484
+
+; side 1 = SCL pulled low, side 0 = SCL released.
+.side_set 1 opt pindirs
+
+    set pins, 0             ; output levels 0: a driven pad pulls low
+    set pindirs, 0          ; release both lines
+
+.wrap_target
+entry:
+    pull block
+    mov osr, ~osr           ; invert: pindir 1 = pull SDA low
+    out x, 1                ; X = ~VALID
+    jmp x--, entry          ; no-op word: back to pull
+    out x, 1                ; X = ~START
+    jmp !x, start
+byte:
+    set y, 8                ; 9 bits: 8 data + ACK
+    mov isr, ~null          ; RX marker
+bitloop:
+    out pindirs, 1   side 1 [3]   ; SCL low, next bit onto SDA
+    nop              side 0 [1]   ; release SCL
+    wait 1 pin 1 [1]              ; wait for SCL high (clock stretching)
+    in pins, 1 [3]                ; sample SDA
+    jmp y--, bitloop side 1 [3]   ; SCL low
+    push block
+    out x, 1                ; X = ~STOP
+    jmp !x, stop
+.wrap
+
+stop:
+    set pindirs, 3 [3]      ; SDA low, SCL low
+    set pindirs, 1 [3]      ; release SCL
+    wait 1 pin 1 [3]
+    set pindirs, 0 [7]      ; release SDA while SCL is high: STOP
+    jmp entry
+
+start:
+    jmp pin, start_hi       ; SCL high: bus idle, lines already released
+    set pindirs, 2 [3]      ; repeated START: release SDA with SCL low
+    set pindirs, 0 [3]      ; then release SCL
+start_hi:
+    wait 1 pin 1 [3]
+    set pindirs, 1 [3]      ; SDA low while SCL is high: START
+    set pindirs, 3 [3]      ; SCL low, ready for the first bit
+    jmp byte
+
+; Unused slots: self-jumps, never reached.
+    jmp 30
+    jmp 31
