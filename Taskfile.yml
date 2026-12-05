@@ -2,6 +2,10 @@ version: '3'
 
 vars:
   DOCKER_IMAGE: elec422-protocol-emulator:dev
+  LIBRELANE_IMAGE: ghcr.io/librelane/librelane:3.0.5
+  PDK_VOLUME: elec422-protocol-emulator-pdk
+  USER_ID:
+    sh: 'printf "%s:%s" "$(id -u)" "$(id -g)"'
   # Always use the x86 image. On ARM hosts (Apple Silicon) there is no prebuilt
   # klayout package, so pip would compile it from source (slow, and can run
   # out of memory); the x86 image runs under emulation instead.
@@ -40,5 +44,29 @@ tasks:
       - >-
         "{{.DOCKER_CLI}}" run --platform {{.DOCKER_PLATFORM}} --rm -it --memory=10GB
         --mount 'type=bind,source={{.MOUNT_SOURCE}},target=/workspace'
+        --mount 'type=volume,source={{.PDK_VOLUME}},target=/home/vscode/ttsetup/pdk'
         -w /workspace {{.DOCKER_IMAGE}}
         bash -c 'source /ttsetup/venv/bin/activate && exec bash -i'
+
+  docker:harden:
+    desc: Generate the config, harden locally, and print warnings
+    cmds:
+      - >-
+        "{{.DOCKER_CLI}}" run --platform {{.DOCKER_PLATFORM}} --rm --memory=10GB
+        --mount 'type=bind,source={{.MOUNT_SOURCE}},target=/workspace'
+        --mount 'type=volume,source={{.PDK_VOLUME}},target=/home/vscode/ttsetup/pdk'
+        -w /workspace {{.DOCKER_IMAGE}}
+        make harden-config
+      - >-
+        "{{.DOCKER_CLI}}" run --platform {{.DOCKER_PLATFORM}} --rm --memory=10GB
+        --user '{{.USER_ID}}' -e HOME=/tmp -e PDK_ROOT=/home/vscode/ttsetup/pdk
+        --mount 'type=bind,source={{.MOUNT_SOURCE}},target=/workspace'
+        --mount 'type=volume,source={{.PDK_VOLUME}},target=/home/vscode/ttsetup/pdk'
+        -w /workspace {{.LIBRELANE_IMAGE}}
+        python3 -m librelane --pdk ihp-sg13g2 --pdk-root /home/vscode/ttsetup/pdk
+        --run-tag wokwi --force-run-dir runs/wokwi src/config_merged.json
+      - >-
+        "{{.DOCKER_CLI}}" run --platform {{.DOCKER_PLATFORM}} --rm --memory=10GB
+        --mount 'type=bind,source={{.MOUNT_SOURCE}},target=/workspace'
+        -w /workspace {{.DOCKER_IMAGE}}
+        make harden-warnings

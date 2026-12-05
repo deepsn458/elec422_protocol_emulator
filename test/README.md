@@ -45,18 +45,18 @@ Each module cocotb run uses its matching `tb_<name>.sv`, `src/modules/<name>.sv`
 ## Integration simulations
 
 Integration tests wire several modules together with glue logic. Put glue RTL
-in `src/integration/` and the testbench at `test/integration/tb_<name>.sv`.
+in `src/` or `src/integration/` and the testbench at `test/integration/tb_<name>.sv`.
 For a test named `spi_fifo`, run:
 
 ```sh
 make sim_int_spi_fifo
 ```
 
-Only the testbench is passed to Icarus. `src/modules/` and `src/integration/`
-are library directories (`-y`), so any module instantiated from either one is
+Only the testbench is passed to Icarus. `src/`, `src/modules/`, and `src/integration/`
+are library directories (`-y`), so any module instantiated from them is
 found automatically, provided its file is named `<module>.sv`. They are also on
-the include path. The build recompiles when the testbench or any file in those
-two directories changes. Outputs go to `../sim_outputs/integration/sv/`.
+the include path. The build recompiles when the testbench or any RTL file in
+those directories changes. Outputs go to `../sim_outputs/integration/sv/`.
 
 For a cocotb integration test, add `test/integration/test_<name>.py` and run
 `make cocotb_int_<name>`. Results are under
@@ -66,7 +66,7 @@ run every discovered integration test.
 ## IHP 1P 64x16 SRAM
 
 Instantiate `RM_IHPSG13_1P_64x16_c2` using the port names in
-[`src/modules/RM_IHPSG13_1P_64x16_c2.sv`](../src/modules/RM_IHPSG13_1P_64x16_c2.sv).
+[`src/modules/sram_64x16_bb.sv`](../src/modules/sram_64x16_bb.sv).
 Tie `A_DLY` to `1'b1`. `A_MEN` enables the macro; `A_WEN` and `A_REN` select
 write and read on a rising `A_CLK` edge. With both set, the output receives
 the new write data. `A_DOUT` holds its last value when no read occurs. Memory

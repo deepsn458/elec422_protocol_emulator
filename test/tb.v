@@ -25,8 +25,7 @@ module tb ();
   wire [7:0] uio_out;
   wire [7:0] uio_oe;
 
-  // Replace tt_um_example with your module name:
-  tt_um_example user_project (
+  tt_um_deepsn458_pio_spi_top user_project (
       .ui_in  (ui_in),    // Dedicated inputs
       .uo_out (uo_out),   // Dedicated outputs
       .uio_in (uio_in),   // IOs: Input path
@@ -38,14 +37,14 @@ module tb ();
   );
 
 `ifdef SV_TEST
-  // Replace or extend this example with checks for your design.
-  // The 10 us period matches the cocotb example in test.py.
+  // Keep SPI chip select high while checking reset status.
+  // The 10 us period matches the cocotb test.
   initial clk = 0;
   always #5000 clk = ~clk;
 
   initial begin
     ena = 1;
-    ui_in = 0;
+    ui_in = 8'h04;
     uio_in = 0;
     rst_n = 0;
 
@@ -53,12 +52,10 @@ module tb ();
     @(negedge clk);
     rst_n = 1;
 
-    ui_in = 20;
-    uio_in = 30;
     @(posedge clk);
     #1;
-    if (uo_out !== 8'd50)
-      $fatal(1, "uo_out: expected 50, got %0d", uo_out);
+    if (uo_out[3:2] !== 2'b00)
+      $fatal(1, "loaded/fault should be clear after reset, got %b", uo_out[3:2]);
 
     $display("SystemVerilog test passed");
     $finish;

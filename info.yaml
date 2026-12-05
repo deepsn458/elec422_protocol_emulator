@@ -11,47 +11,58 @@ project:
   tiles: "6x4"          # Valid values: 1x1, 1x2, 2x2, 3x2, 4x2, 6x2 or 8x2
 
   # Your top module name must start with "tt_um_". Make it unique by including your github username:
-  top_module:  "tt_um_example"
+  top_module:  "tt_um_deepsn458_pio_spi_top"
 
   # List your project's source files here.
   # Source files must be in ./src and you must list each source file separately, one per line.
   # Don't forget to also update `PROJECT_SOURCES` in test/Makefile.
   source_files:
     - "project.v"
-    - "modules/RM_IHPSG13_1P_64x16_c2.sv"
+    - "pio_spi_top.sv"
+    - "modules/clockdiv.sv"
+    - "modules/decode.sv"
+    - "modules/fifo.sv"
+    - "modules/gpio_controller.sv"
+    - "modules/isr.sv"
+    - "modules/osr.sv"
+    - "modules/program_counter.sv"
+    - "modules/regfile.sv"
+    - "modules/sm_no_smx_instr.sv"
+    - "modules/spi_slave.sv"
+    - "modules/sram_64x16_bb.sv"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
 # This section is for the datasheet/website. Use descriptive names (e.g., RX, TX, MOSI, SCL, SEG_A, etc.).
 pinout:
   # Inputs
-  ui[0]: ""
-  ui[1]: ""
-  ui[2]: ""
-  ui[3]: ""
-  ui[4]: ""
-  ui[5]: ""
-  ui[6]: ""
-  ui[7]: ""
+  ui[0]: "SPI MOSI"
+  ui[1]: "SPI SCLK"
+  ui[2]: "SPI CS_N"
+  ui[3]: "GPIO input 0"
+  ui[4]: "GPIO input 1"
+  ui[5]: "GPIO input 2"
+  ui[6]: "GPIO input 3"
+  ui[7]: "Clear fault (rising edge)"
 
   # Outputs
-  uo[0]: ""
-  uo[1]: ""
-  uo[2]: ""
-  uo[3]: ""
-  uo[4]: ""
-  uo[5]: ""
-  uo[6]: ""
-  uo[7]: ""
+  uo[0]: "SPI MISO"
+  uo[1]: "SPI MISO output enable"
+  uo[2]: "Program loaded"
+  uo[3]: "GPIO fault"
+  uo[4]: "GPIO output 0"
+  uo[5]: "GPIO output 1"
+  uo[6]: "GPIO output 2"
+  uo[7]: "GPIO output 3"
 
   # Bidirectional pins
-  uio[0]: ""
-  uio[1]: ""
-  uio[2]: ""
-  uio[3]: ""
-  uio[4]: ""
-  uio[5]: ""
-  uio[6]: ""
-  uio[7]: ""
+  uio[0]: "GPIO bidirectional 0"
+  uio[1]: "GPIO bidirectional 1"
+  uio[2]: "GPIO bidirectional 2"
+  uio[3]: "GPIO bidirectional 3"
+  uio[4]: "GPIO bidirectional 4"
+  uio[5]: "GPIO bidirectional 5"
+  uio[6]: "GPIO bidirectional 6"
+  uio[7]: "GPIO bidirectional 7"
 
 # Do not change!
 yaml_version: 6

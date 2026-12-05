@@ -13,7 +13,7 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Build GDS
+      - name: Build pio_spi_top GDS
         uses: TinyTapeout/tt-gds-action@ttihp26b
         with:
           pdk: ihp-sg13g2

@@ -10,7 +10,7 @@ SRC_DIR = $(CURDIR)/../src
 SIM_OUTPUTS = $(abspath $(CURDIR)/../sim_outputs)
 WAVEFORM_EXT = $(if $(strip $(FST)),fst,vcd)
 export PYTHONDONTWRITEBYTECODE := 1
-PROJECT_SOURCES = project.v modules/RM_IHPSG13_1P_64x16_c2.sv
+PROJECT_SOURCES = project.v pio_spi_top.sv $(patsubst $(SRC_DIR)/%,%,$(wildcard $(SRC_DIR)/modules/*.sv))
 SRAM_MODEL_SOURCES = $(CURDIR)/ihp_sram/RM_IHPSG13_1P_core_behavioral.v $(CURDIR)/ihp_sram/RM_IHPSG13_1P_64x16_c2.v
 MODULE_DIR = $(CURDIR)/modules
 MODULE_NAMES = $(patsubst tb_%.sv,%,$(notdir $(wildcard $(MODULE_DIR)/tb_*.sv)))
@@ -21,13 +21,13 @@ SM_SUBMODULE_SOURCES = $(addprefix $(SRC_DIR)/modules/,decode.sv isr.sv osr.sv r
 SM_SIM_EXES = $(addprefix $(SIM_OUTPUTS)/modules/sv/,$(addsuffix .$(WAVEFORM_EXT).vvp,sm sm_no_smx_instr))
 
 # Integration tests wire several modules together. Glue RTL lives in
-# src/integration/ and testbenches in test/integration/. Both src/modules/ and
-# src/integration/ are Icarus library directories (-y), so any module whose
+# src/ and testbenches in test/integration/. The src/, src/modules/, and
+# src/integration/ directories are Icarus library directories (-y), so any module whose
 # file is named <module>.sv is found without listing it.
 INT_SRC_DIR = $(SRC_DIR)/integration
 INT_DIR = $(CURDIR)/integration
-RTL_LIB_ARGS = -y $(SRC_DIR)/modules -y $(INT_SRC_DIR) -Y .sv -I$(SRC_DIR)/modules -I$(INT_SRC_DIR) -I$(INT_DIR)
-RTL_LIB_SOURCES = $(wildcard $(SRC_DIR)/modules/*.sv) $(wildcard $(INT_SRC_DIR)/*.sv)
+RTL_LIB_ARGS = -y $(SRC_DIR) -y $(SRC_DIR)/modules -y $(INT_SRC_DIR) -Y .sv -I$(SRC_DIR)/modules -I$(INT_SRC_DIR) -I$(INT_DIR)
+RTL_LIB_SOURCES = $(wildcard $(SRC_DIR)/*.sv) $(wildcard $(SRC_DIR)/modules/*.sv) $(wildcard $(INT_SRC_DIR)/*.sv)
 INT_NAMES = $(patsubst tb_%.sv,%,$(notdir $(wildcard $(INT_DIR)/tb_*.sv)))
 INT_SIM_TARGETS = $(addprefix sim_int_,$(INT_NAMES))
 INT_COCOTB_NAMES = $(filter $(INT_NAMES),$(patsubst test_%.py,%,$(notdir $(wildcard $(INT_DIR)/test_*.py))))

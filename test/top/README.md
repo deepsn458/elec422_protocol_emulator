@@ -1,6 +1,6 @@
 # Top-level tests
 
-Each testbench here puts the **SPI host model** (`src/integration/spi_master.sv`) in front of the **chip top level** (`src/integration/pio_spi_top.sv`). The host drives the chip only through SPI frames, the way a real controller would. Each frame is full duplex: before `loaded`, the 40 frames of the program image fill the instruction memory; after it, every frame pushes its word into the TX FIFO and returns the oldest RX FIFO word, or 0 if the RX FIFO is empty.
+Each testbench here puts the **SPI host model** (`src/integration/spi_master.sv`) in front of the **chip top level** (`src/pio_spi_top.sv`). The host drives the chip only through SPI frames, the way a real controller would. Each frame is full duplex: before `loaded`, the 40 frames of the program image fill the instruction memory; after it, every frame pushes its word into the TX FIFO and returns the oldest RX FIFO word, or 0 if the RX FIFO is empty.
 
 ```
 spi_master ──sclk, cs_n, mosi──► pio_spi_top ──pad_out, pad_oe──► pad model (UART line / I2C bus + target / SPI peripheral)
