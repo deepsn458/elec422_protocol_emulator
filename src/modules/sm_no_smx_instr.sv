@@ -154,36 +154,36 @@ module sm_no_smx_instr #(
   // Low n bits set, n = 0..DATA_WIDTH (1 << DATA_WIDTH is 0, so 0 - 1 gives
   // all ones).
   function automatic logic [DATA_WIDTH-1:0] lowmask(input logic [CW-1:0] n);
-    return (ONE << n) - ONE;
+    lowmask = (ONE << n) - ONE;
   endfunction
 
   // Rotate left by s: maps bit 0 to GPIO s, wrapping after the last GPIO.
   function automatic logic [DATA_WIDTH-1:0] rotl(input logic [DATA_WIDTH-1:0] v,
                                                  input logic [DW_BITS-1:0] s);
-    return (v << s) | (v >> (FULL - CW'(s)));
+    rotl = (v << s) | (v >> (FULL - CW'(s)));
   endfunction
 
   // Rotate right by s: GPIO s becomes bit 0.
   function automatic logic [DATA_WIDTH-1:0] rotr(input logic [DATA_WIDTH-1:0] v,
                                                  input logic [DW_BITS-1:0] s);
-    return (v >> s) | (v << (FULL - CW'(s)));
+    rotr = (v >> s) | (v << (FULL - CW'(s)));
   endfunction
 
   function automatic logic [DATA_WIDTH-1:0] bitrev(input logic [DATA_WIDTH-1:0] v);
     logic [DATA_WIDTH-1:0] r;
     for (int i = 0; i < DATA_WIDTH; i++)
       r[i] = v[DATA_WIDTH - 1 - i];
-    return r;
+    bitrev = r;
   endfunction
 
   // Count clamped to DATA_WIDTH.
   function automatic logic [CW-1:0] clampw(input logic [5:0] n);
-    return (n > FULL) ? FULL : n[CW-1:0];
+    clampw = (n > FULL) ? FULL : n[CW-1:0];
   endfunction
 
   // 5-bit count/threshold field where 0 encodes 32, clamped to DATA_WIDTH.
   function automatic logic [CW-1:0] count32(input logic [4:0] n);
-    return (n == 5'd0) ? FULL : clampw({1'b0, n});
+    count32 = (n == 5'd0) ? FULL : clampw({1'b0, n});
   endfunction
 
   //Reset logic: hold the sm in reset for an extra cycle after loaded is

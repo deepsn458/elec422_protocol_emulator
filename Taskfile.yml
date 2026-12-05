@@ -57,6 +57,15 @@ tasks:
         --mount 'type=volume,source={{.PDK_VOLUME}},target=/home/vscode/ttsetup/pdk'
         -w /workspace {{.DOCKER_IMAGE}}
         make harden-config
+      # LibreLane's --force-run-dir needs the run folder to exist.
+      - mkdir -p runs/wokwi
+      # LibreLane runs as the host user and downloads the PDK into the volume
+      # on first use, so that user must own the volume.
+      - >-
+        "{{.DOCKER_CLI}}" run --platform {{.DOCKER_PLATFORM}} --rm --user root
+        --mount 'type=volume,source={{.PDK_VOLUME}},target=/home/vscode/ttsetup/pdk'
+        {{.DOCKER_IMAGE}}
+        chown -R '{{.USER_ID}}' /home/vscode/ttsetup/pdk
       - >-
         "{{.DOCKER_CLI}}" run --platform {{.DOCKER_PLATFORM}} --rm --memory=10GB
         --user '{{.USER_ID}}' -e HOME=/tmp -e PDK_ROOT=/home/vscode/ttsetup/pdk
