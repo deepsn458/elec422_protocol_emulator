@@ -3,9 +3,10 @@ FROM mcr.microsoft.com/vscode/devcontainers/base:${VARIANT}
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PDK_ROOT=/home/vscode/ttsetup/pdk
-ENV PDK=ihp-sg13g2
+ENV PDK=ihp-sg13cmos5l
 ENV PATH=/ttsetup/venv/bin:${PATH}
-ARG TT_SUPPORT_TOOLS_BRANCH=main
+# Match TinyTapeout/tt-gds-action@ihp-cmos5l (tools ref, LibreLane version).
+ARG TT_SUPPORT_TOOLS_BRANCH=ihp-sg13cmos5l
 
 RUN apt update
 RUN apt install -y make iverilog gtkwave python3 python3-pip python3-venv python3-tk python-is-python3 libcairo2 verilator libpng-dev libqhull-dev
@@ -28,4 +29,4 @@ RUN umask 022 && \
     chmod 755 /usr/local/bin
 
 # Install LibreLane
-RUN /ttsetup/venv/bin/pip install librelane==3.0.5
+RUN /ttsetup/venv/bin/pip install librelane==3.1.0.dev3
