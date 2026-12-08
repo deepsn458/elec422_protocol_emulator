@@ -129,12 +129,12 @@ The SRAM settings in `src/config.json`:
 | ORD-2013 `LEF master RM_IHPSG13_1P_64x16_c2 not found` | No `MACROS` entry, and no way to power the macro. | The SRAM settings and plugin above. |
 | Detailed routing crash: `AssertionError: Could not match violation line '<?xml ...'` | Two `docker:harden` runs at once. Both use `runs/wokwi`, so the second one's `rm -rf` deleted the first run's folder, and both wrote into the same step folder. | Run only one harden at a time (check `docker ps` first), then rerun from scratch. |
 
-## Status (local runs with the SRAM macro, 2026-12-06)
+## Status (local runs with the SRAM macro, 2026-12-08)
 
 The flow completes (`Flow complete`, 74 steps) and writes
-`runs/wokwi/final/gds/tt_um_deepsn458_pio_spi_top.gds`. Two full runs gave the same
-numbers. The second was a clean run from an empty `runs/wokwi` and took about 31 minutes
-(01:03 to 01:34).
+`runs/wokwi/final/gds/tt_um_deepsn458_pio_spi_top.gds`. The latest run used `CLOCK_PERIOD` 40 ns
+(25 MHz). It was a clean run from an empty `runs/wokwi` and took about 34 minutes. The 2026-12-06
+runs at 20 ns failed setup timing at the slow corner; see open item 1.
 
 | Check | Result |
 |-------|--------|
@@ -145,11 +145,12 @@ numbers. The second was a clean run from an empty `runs/wokwi` and took about 31
 | Power connectivity / IR drop (step `58-openroad-irdropreport`) | Fully connected. Worst-case IR drop is 0.13 mV on VPWR. |
 | `ExtendPowerStripes` | Replaced 6 tile stripes per net with 7 on the SRAM's own columns: array L 2 pairs, band 2, array R 3 |
 | Magic illegal overlap | 16. This is expected and waived (`ERROR_ON_ILLEGAL_OVERLAPS 0`): it is the LEF obstruction bar the stripes cross. |
-| Hold timing | Met at all corners (worst +0.11 ns, fast corner) |
-| Setup timing, typ corner (1.20 V, 25 °C) | Met: +0.36 ns at `CLOCK_PERIOD` 20 ns |
-| Setup timing, slow corner (1.08 V, 125 °C) | **Fails**: worst −4.55 ns, total −151.9 ns, 68 endpoints |
-| Max capacitance | 6 small violations on SRAM `A_DOUT[*]` pins at every corner, up to 0.081 pF against a 0.064 pF limit (typ) |
-| Max fanout | 43 warnings at every corner |
+| Hold timing | Met at all corners (worst +0.12 ns, fast corner) |
+| Setup timing, typ corner (1.20 V, 25 °C) | Met: +4.71 ns at `CLOCK_PERIOD` 40 ns |
+| Setup timing, fast corner (1.32 V, −40 °C) | Met: +7.21 ns |
+| Setup timing, slow corner (1.08 V, 125 °C) | Met: +0.15 ns, 0 violating endpoints (at 20 ns it failed: −4.55 ns worst, 68 endpoints) |
+| Max capacitance | 4 small violations on SRAM `A_DOUT[*]` pins at every corner |
+| Max fanout | 45 warnings at every corner |
 | Max slew | 0 |
 | Utilization | About 10 % of the 6x4 tile (5930 standard cells, 453 flip-flops, 1 macro) |
 
@@ -163,17 +164,15 @@ Expected warnings, not problems:
 
 ### Open items
 
-1. **Slow-corner setup paths go from the SRAM output to falling-edge flops.** The register file
+1. **Slow-corner setup margin is thin (resolved by lowering the clock).** The register file
    (`src/modules/regfile.sv`) and the `x_nz_q` / `y_nz_q` flags (`src/modules/sm_no_smx_instr.sv`)
    are clocked on `negedge clk`. So the path from SRAM `A_DOUT` through instruction decode to the
-   register write has only half a clock period: 10 ns at `CLOCK_PERIOD` 20. At the slow corner the
-   SRAM alone takes about 5.3 ns, and the data arrives at about 14.8 ns. The options are:
-   - a longer `CLOCK_PERIOD` (about 30 ns should close it);
-   - accepting typical-corner timing;
-   - an RTL change, i.e. writing on the rising edge.
-2. **The documented clock speed doesn't match the config.** `info.yaml` says `clock_hz: 100000000`
-   (100 MHz), but the flow is constrained to 20 ns (50 MHz), and only the typical corner meets that.
-3. **The 6 max-capacitance violations on SRAM outputs** are small and could be fixed with output
-   buffering. The 43 max-fanout warnings are worth a look at the same time.
+   register write has only half a clock period. At 20 ns (10 ns half period) the slow corner failed
+   by 4.55 ns. At 40 ns (20 ns half period) it meets timing, but only by +0.15 ns: the resizer stops
+   optimizing once a path meets its constraint, so the data now arrives at about 20.1 ns instead
+   of 14.8 ns. To get real margin, change the RTL so these registers write on the rising edge.
+2. **Clock speed (resolved).** `info.yaml` now says `clock_hz: 25000000`, matching `CLOCK_PERIOD` 40.
+3. **The 4 max-capacitance violations on SRAM outputs** are small and could be fixed with output
+   buffering. The 45 max-fanout warnings are worth a look at the same time.
 4. **Not yet run:** the Tiny Tapeout precheck, the gate-level test against the final netlist, and
    a CI run on GitHub.

@@ -10,6 +10,14 @@ SRC_DIR = $(CURDIR)/../src
 SIM_OUTPUTS = $(abspath $(CURDIR)/../sim_outputs)
 WAVEFORM_EXT = $(if $(strip $(FST)),fst,vcd)
 export PYTHONDONTWRITEBYTECODE := 1
+
+# CI's gate-level job (TinyTapeout/tt-gds-action/gl_test) runs
+# `make clean; GATES=yes make` here, then requires test/results.xml with no
+# "failure" in it. We don't use cocotb, so a gate-level run always uses the
+# SystemVerilog flow (tb.v alone) and writes that results.xml itself.
+ifeq ($(GATES),yes)
+override FLOW := sv
+endif
 PROJECT_SOURCES = project.v pio_spi_top.sv $(patsubst $(SRC_DIR)/%,%,$(wildcard $(SRC_DIR)/modules/*.sv))
 SRAM_MODEL_SOURCES = $(CURDIR)/ihp_sram/RM_IHPSG13_1P_core_behavioral.v $(CURDIR)/ihp_sram/RM_IHPSG13_1P_64x16_c2.v
 MODULE_DIR = $(CURDIR)/modules
@@ -214,9 +222,20 @@ ifeq ($(FLOW),sv)
 SIM_BUILD := $(patsubst %/cocotb,%/sv,$(SIM_BUILD))
 endif
 
+ifeq ($(GATES),yes)
+# CI uploads the waveform from test/tb.fst (or tb.vcd).
+COMPILE_ARGS += -DTB_DUMPFILE=\"$(CURDIR)/tb.$(WAVEFORM_EXT)\"
+else
 COMPILE_ARGS += -DTB_DUMPFILE=\"$(SIM_BUILD)/tb.$(WAVEFORM_EXT)\"
+endif
 
 endif
+
+# Removes all simulation outputs. Double colon so cocotb's own clean rules
+# (FLOW=cocotb) still run as well.
+.PHONY: clean
+clean::
+	rm -rf $(SIM_OUTPUTS) results.xml tb.fst tb.vcd
 
 ifeq ($(FLOW),sv)
 
@@ -224,8 +243,34 @@ ifeq ($(FLOW),sv)
 SV_BUILD = $(SIM_BUILD)
 SV_EXE = $(SV_BUILD)/sim.$(WAVEFORM_EXT).vvp
 
+ifeq ($(GATES),yes)
+
+# Gate-level: run only tb.v on the netlist. tb.v prints the pass line, or
+# stops with $fatal. Write a JUnit results.xml for CI from the log (the pass
+# case must not contain the word "failure": CI greps for it), and fail
+# make on a failed test.
+all: $(SV_EXE)
+	rm -f results.xml
+	vvp $(SV_EXE) $(FST) 2>&1 | tee $(SV_BUILD)/sim.log
+	@if grep -q "SystemVerilog test passed" $(SV_BUILD)/sim.log; then \
+	  printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+	    '<testsuites><testsuite name="gl_test" tests="1">' \
+	    '<testcase classname="tb" name="gl_reset_status"/>' \
+	    '</testsuite></testsuites>' > results.xml; \
+	else \
+	  printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+	    '<testsuites><testsuite name="gl_test" tests="1" failures="1">' \
+	    '<testcase classname="tb" name="gl_reset_status"><failure message="tb.v did not pass; see sim.log"/></testcase>' \
+	    '</testsuite></testsuites>' > results.xml; \
+	  exit 1; \
+	fi
+
+else
+
 all: $(MODULE_SIM_TARGETS) $(INT_SIM_TARGETS) $(TOP_SIM_TARGETS) $(SV_EXE)
 	vvp $(SV_EXE) $(FST)
+
+endif
 
 $(SV_EXE): $(VERILOG_SOURCES)
 	mkdir -p $(SV_BUILD)
