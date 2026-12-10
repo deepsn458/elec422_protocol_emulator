@@ -39,12 +39,16 @@ async def test_fifo(dut):
     await Timer(1, unit="ns")
     assert int(dut.wptr.value) == 1
 
+    # d_out is combinational: it shows the oldest word before the read edge,
+    # and the edge only advances rptr.
     await FallingEdge(dut.clk)
     dut.r_en.value = 1
-    await RisingEdge(dut.clk)
     await Timer(1, unit="ns")
     assert int(dut.d_out.value) == 0x12345678
+    await RisingEdge(dut.clk)
+    await Timer(1, unit="ns")
     assert int(dut.rptr.value) == 1
+    assert int(dut.d_out.value) == 0  # empty
 
     await FallingEdge(dut.clk)
     dut.r_en.value = 0

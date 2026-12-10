@@ -170,8 +170,10 @@ module tb_sm_rx_fifo;
     endtask
 
     // Host reads n words and checks them against exp[0..n-1]. (exp is
-    // module-level: Icarus cannot pass unpacked arrays to tasks.)
-    logic [W-1:0] exp [8];
+    // module-level: Icarus cannot pass unpacked arrays to tasks. It is a
+    // queue because Icarus 12, used in CI, only accepts '{...} assignments
+    // to queues and dynamic arrays.)
+    logic [W-1:0] exp [$];
     task automatic expect_words(input int n, input string what);
         logic [W-1:0] w;
         check(rx_count == n, $sformatf("%s: FIFO level %0d, expected %0d", what, rx_count, n));
