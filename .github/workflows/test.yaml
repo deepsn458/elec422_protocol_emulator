@@ -23,7 +23,7 @@ jobs:
         shell: bash
         run: pip install -r test/requirements.txt
 
-      - name: Run SystemVerilog tests
+      - name: Run pio_spi_top and SystemVerilog tests
         run: make -C test
 
       - name: Run cocotb tests

@@ -2,6 +2,16 @@ version: '3'
 
 vars:
   DOCKER_IMAGE: elec422-protocol-emulator:dev
+  # PDK, LibreLane version and PDK commit match TinyTapeout/tt-gds-action@ihp-cmos5l
+  # (action.yml and install_sg13cmos5l.sh), so local runs match CI.
+  PDK: ihp-sg13cmos5l
+  IHP_PDK_REV: 2bbec755dc67ca3db0261c3d6163e15735d66710
+  LIBRELANE_IMAGE: ghcr.io/librelane/librelane:3.1.0.dev3
+  # ciel cannot fetch ihp-sg13cmos5l, so the PDK is a plain IHP-Open-PDK checkout.
+  # It lives in its own volume, apart from the old ciel-managed sg13g2 volume.
+  PDK_VOLUME: elec422-protocol-emulator-pdk-cmos5l
+  USER_ID:
+    sh: 'printf "%s:%s" "$(id -u)" "$(id -g)"'
   # Always use the x86 image. On ARM hosts (Apple Silicon) there is no prebuilt
   # klayout package, so pip would compile it from source (slow, and can run
   # out of memory); the x86 image runs under emulation instead.
@@ -40,5 +50,58 @@ tasks:
       - >-
         "{{.DOCKER_CLI}}" run --platform {{.DOCKER_PLATFORM}} --rm -it --memory=10GB
         --mount 'type=bind,source={{.MOUNT_SOURCE}},target=/workspace'
+        --mount 'type=volume,source={{.PDK_VOLUME}},target=/home/vscode/ttsetup/pdk'
         -w /workspace {{.DOCKER_IMAGE}}
         bash -c 'source /ttsetup/venv/bin/activate && exec bash -i'
+
+  docker:pdk:
+    desc: Install the ihp-sg13cmos5l PDK into the PDK volume (first run only)
+    cmds:
+      # Same steps as tt-gds-action's install_sg13cmos5l.sh. The whole repo is
+      # needed: sg13cmos5l_sram is a symlink into ihp-sg13g2/libs.ref/sg13g2_sram.
+      - >-
+        "{{.DOCKER_CLI}}" run --platform {{.DOCKER_PLATFORM}} --rm --user root
+        --mount 'type=volume,source={{.PDK_VOLUME}},target=/home/vscode/ttsetup/pdk'
+        {{.DOCKER_IMAGE}}
+        bash -c 'set -euo pipefail; R=/home/vscode/ttsetup/pdk;
+        if grep -qs {{.IHP_PDK_REV}} $R/{{.PDK}}/SOURCES; then echo "PDK already installed"; exit 0; fi;
+        git config --global --add safe.directory $R;
+        git -C $R init -q;
+        git -C $R fetch -q --depth 1 https://github.com/IHP-GmbH/IHP-Open-PDK.git {{.IHP_PDK_REV}};
+        git -C $R checkout -q -f FETCH_HEAD;
+        echo "IHP-Open-PDK {{.IHP_PDK_REV}}" > $R/{{.PDK}}/SOURCES'
+
+  docker:harden:
+    desc: Generate the config, harden locally, and print warnings
+    deps: [docker:pdk]
+    cmds:
+      - >-
+        "{{.DOCKER_CLI}}" run --platform {{.DOCKER_PLATFORM}} --rm --memory=10GB
+        --mount 'type=bind,source={{.MOUNT_SOURCE}},target=/workspace'
+        --mount 'type=volume,source={{.PDK_VOLUME}},target=/home/vscode/ttsetup/pdk'
+        -w /workspace {{.DOCKER_IMAGE}}
+        make harden-config
+      # Start from an empty run folder (as CI does): LibreLane would otherwise
+      # resume the old run and reload its configs. --force-run-dir needs the
+      # folder to exist.
+      - rm -rf runs/wokwi
+      - mkdir -p runs/wokwi
+      # LibreLane runs as the host user, so that user must own the PDK volume.
+      - >-
+        "{{.DOCKER_CLI}}" run --platform {{.DOCKER_PLATFORM}} --rm --user root
+        --mount 'type=volume,source={{.PDK_VOLUME}},target=/home/vscode/ttsetup/pdk'
+        {{.DOCKER_IMAGE}}
+        chown -R '{{.USER_ID}}' /home/vscode/ttsetup/pdk
+      - >-
+        "{{.DOCKER_CLI}}" run --platform {{.DOCKER_PLATFORM}} --rm --memory=10GB
+        --user '{{.USER_ID}}' -e HOME=/tmp -e PDK_ROOT=/home/vscode/ttsetup/pdk
+        --mount 'type=bind,source={{.MOUNT_SOURCE}},target=/workspace'
+        --mount 'type=volume,source={{.PDK_VOLUME}},target=/home/vscode/ttsetup/pdk'
+        -w /workspace {{.LIBRELANE_IMAGE}}
+        python3 -m librelane --manual-pdk --pdk {{.PDK}} --pdk-root /home/vscode/ttsetup/pdk
+        --run-tag wokwi --force-run-dir runs/wokwi src/config_merged.json
+      - >-
+        "{{.DOCKER_CLI}}" run --platform {{.DOCKER_PLATFORM}} --rm --memory=10GB
+        --mount 'type=bind,source={{.MOUNT_SOURCE}},target=/workspace'
+        -w /workspace {{.DOCKER_IMAGE}}
+        make harden-warnings

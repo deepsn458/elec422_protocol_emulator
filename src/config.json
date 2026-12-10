@@ -16,8 +16,8 @@
   "PL_TARGET_DENSITY_PCT": 60,
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
-  "//": "The value is in nanoseconds, so 20ns == 50MHz.",
-  "CLOCK_PERIOD": 20,
+  "//": "The value is in nanoseconds, so 40ns == 25MHz. 20ns failed setup at the slow corner (see docs/hardening.md).",
+  "CLOCK_PERIOD": 40,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
@@ -39,7 +39,10 @@
 
   "//": "Save some time",
   "RUN_KLAYOUT_XOR": 0,
-  "RUN_KLAYOUT_DRC": 0,
+  "//": "SRAM macro: Magic DRC has no notion of the SRAM bit cells, so DRC runs on the KLayout deck instead.",
+  "RUN_KLAYOUT_DRC": 1,
+  "KLAYOUT_DRC_RUNSET": "pdk_dir::libs.tech/klayout/tech/drc/ihp-sg13cmos5l.drc",
+  "RUN_MAGIC_DRC": 0,
 
   "//": "Don't put clock buffers on the outputs",
   "DESIGN_REPAIR_BUFFER_OUTPUT_PORTS": 0,
@@ -58,7 +61,17 @@
   "FP_IO_HLENGTH": 2,
   "FP_IO_VLENGTH": 2,
 
-  "FP_PDN_VPITCH": 38.87,
+  "//": "SRAM macro: Metal4 stripes on the IHP SRAM's power-column grid (4 x 11.24 um pitch, 5.62 um VPWR-VGND),",
+  "//": "offset so the first VPWR stripe lands on the first VDD column of an SRAM at x = 3.36 (+ 11.24k).",
+  "//": "Same values as kdp1965/ihp-um-janestreet-prism, whose SRAM has the same column positions.",
+  "FP_PDN_VPITCH": 44.96,
+  "FP_PDN_VWIDTH": 2.1,
+  "FP_PDN_VSPACING": 3.52,
+  "FP_PDN_VOFFSET": 6.15,
+  "//": "LibreLane's PDN script without the per-macro grid (see src/pdn_cfg.tcl); Project.ExtendPowerStripes powers the SRAM.",
+  "PDN_CFG": "dir::pdn_cfg.tcl",
+  "//": "pdngen's connectivity check runs before ExtendPowerStripes connects the SRAM; LVS is the real check.",
+  "ERROR_ON_PDN_VIOLATIONS": 0,
 
   "//": "Clock",
   "RUN_CTS": 1,
@@ -70,5 +83,57 @@
   "MAGIC_DEF_LABELS": 0,
 
   "//": "Only export pin area in LEF (without any connected nets)",
-  "MAGIC_WRITE_LEF_PINONLY": 1
+  "MAGIC_WRITE_LEF_PINONLY": 1,
+
+  "//": "=== IHP SRAM macro (RM_IHPSG13_1P_64x16_c2, 236.8 x 64.36 um) ===",
+  "//": "Recipe from https://kdp1965.github.io/ihp-um-janestreet-prism/ihp_sram_macro.html",
+  "//": "Bottom-left, flipped (FS) so its pin edge faces up into the logic. x = 3.36 + 11.24k keeps its",
+  "//": "power columns on the stripe grid; y = 3.78 is the first row.",
+  "MACROS": {
+    "RM_IHPSG13_1P_64x16_c2": {
+      "gds": ["pdk_dir::libs.ref/sg13cmos5l_sram/gds/RM_IHPSG13_1P_64x16_c2.gds"],
+      "lef": ["pdk_dir::libs.ref/sg13cmos5l_sram/lef/RM_IHPSG13_1P_64x16_c2.lef"],
+      "nl": [],
+      "spef": {},
+      "spice": ["pdk_dir::libs.ref/sg13cmos5l_sram/cdl/RM_IHPSG13_1P_64x16_c2.cdl"],
+      "lib": {
+        "nom_typ_1p20V_25C": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_64x16_c2_typ_1p20V_25C.lib"],
+        "nom_fast_1p32V_m40C": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_64x16_c2_fast_1p32V_m55C.lib"],
+        "nom_slow_1p08V_125C": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_64x16_c2_slow_1p08V_125C.lib"]
+      },
+      "instances": {
+        "u_pio.u_imem": {
+          "location": [3.36, 3.78],
+          "orientation": "FS"
+        }
+      }
+    }
+  },
+  "PDN_MACRO_CONNECTIONS": [
+    "u_pio\\.u_imem VPWR VGND VDD! VSS!",
+    "u_pio\\.u_imem VPWR VGND VDDARRAY! VSS!"
+  ],
+  "//": "2 um halo for the NW.b rule at the SRAM edge.",
+  "FP_MACRO_HORIZONTAL_HALO": 2.0,
+  "FP_MACRO_VERTICAL_HALO": 0.48,
+  "//": "Keep signal routing off the SRAM body (Metal2-4), leaving its pin strip along the top edge free.",
+  "ROUTING_OBSTRUCTIONS": [
+    "Metal2 3.36 3.78 240.16 65.52",
+    "Metal3 3.36 3.78 240.16 65.52",
+    "Metal4 3.36 3.78 240.16 65.52"
+  ],
+  "//": "Magic extracts the SRAM from its LEF abstract, whose Metal4 OBS has a bar at the VDD!/VDDARRAY! break",
+  "//": "that the stripes cross; the GDS has no metal there. KLayout DRC and LVS are the real checks.",
+  "ERROR_ON_ILLEGAL_OVERLAPS": 0,
+  "//": "Antenna diode cell for Project.DiodesOnSramPins (cell/pin).",
+  "DIODE_CELL": "sg13cmos5l_antennanp/A",
+
+  "//": "Project.* steps come from librelane_plugin_pio_sram.py in the repository root.",
+  "meta": {
+    "flow": "Classic",
+    "substituting_steps": {
+      "+OpenROAD.GeneratePDN": "Project.ExtendPowerStripes",
+      "+OpenROAD.ResizerTimingPostCTS": "Project.DiodesOnSramPins"
+    }
+  }
 }

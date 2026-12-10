@@ -39,7 +39,20 @@ make FLOW=cocotb
 
 The default command also runs SystemVerilog module tests discovered in `test/modules/`. Run one directly with `make sim_tb_fifo` from `test/`; see [test/README.md](test/README.md).
 
+The chip top is `tt_um_deepsn458_pio_spi_top` in `src/project.v`, which wraps `src/pio_spi_top.sv` for Tiny Tapeout. It uses SPI mode 0: `ui_in[0]` is MOSI, `ui_in[1]` is SCLK, and `ui_in[2]` is CS_N. `ui_in[6:3]` are four input GPIOs and `ui_in[7]` clears the GPIO fault on a rising edge. `uio[7:0]` are bidirectional GPIOs. `uo_out[7:4]` are four output GPIOs; `uo_out[3:0]` report fault, program loaded, MISO output enable, and MISO. The state machine runs when `ena` is high.
+
 Use `exit` to leave the container. See [test/README.md](test/README.md) for more simulation options.
+
+### Local hardening
+
+Build the image, then run the hardening flow from the repository root:
+
+```sh
+task docker:build
+task docker:harden
+```
+
+You can also run `make harden` from the repository root after building the image. The flow generates the Tiny Tapeout LibreLane configuration, hardens the design with the IHP SG13CMOS5L PDK (`ihp-sg13cmos5l`) in the official LibreLane container, and prints synthesis and clock warnings. On first use, `task docker:pdk` checks out IHP-Open-PDK at the commit Tiny Tapeout pins into the `elec422-protocol-emulator-pdk-cmos5l` Docker volume; build outputs are written to `runs/wokwi/`. See [docs/hardening.md](docs/hardening.md) for the full flow, the files involved, and the SRAM macro setup.
 
 ### Notes for macOS / Apple Silicon
 

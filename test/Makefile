@@ -10,7 +10,15 @@ SRC_DIR = $(CURDIR)/../src
 SIM_OUTPUTS = $(abspath $(CURDIR)/../sim_outputs)
 WAVEFORM_EXT = $(if $(strip $(FST)),fst,vcd)
 export PYTHONDONTWRITEBYTECODE := 1
-PROJECT_SOURCES = project.v modules/RM_IHPSG13_1P_64x16_c2.sv
+
+# CI's gate-level job (TinyTapeout/tt-gds-action/gl_test) runs
+# `make clean; GATES=yes make` here, then requires test/results.xml with no
+# "failure" in it. We don't use cocotb, so a gate-level run always uses the
+# SystemVerilog flow (tb.v alone) and writes that results.xml itself.
+ifeq ($(GATES),yes)
+override FLOW := sv
+endif
+PROJECT_SOURCES = project.v pio_spi_top.sv $(patsubst $(SRC_DIR)/%,%,$(wildcard $(SRC_DIR)/modules/*.sv))
 SRAM_MODEL_SOURCES = $(CURDIR)/ihp_sram/RM_IHPSG13_1P_core_behavioral.v $(CURDIR)/ihp_sram/RM_IHPSG13_1P_64x16_c2.v
 MODULE_DIR = $(CURDIR)/modules
 MODULE_NAMES = $(patsubst tb_%.sv,%,$(notdir $(wildcard $(MODULE_DIR)/tb_*.sv)))
@@ -21,13 +29,13 @@ SM_SUBMODULE_SOURCES = $(addprefix $(SRC_DIR)/modules/,decode.sv isr.sv osr.sv r
 SM_SIM_EXES = $(addprefix $(SIM_OUTPUTS)/modules/sv/,$(addsuffix .$(WAVEFORM_EXT).vvp,sm sm_no_smx_instr))
 
 # Integration tests wire several modules together. Glue RTL lives in
-# src/integration/ and testbenches in test/integration/. Both src/modules/ and
-# src/integration/ are Icarus library directories (-y), so any module whose
+# src/ and testbenches in test/integration/. The src/, src/modules/, and
+# src/integration/ directories are Icarus library directories (-y), so any module whose
 # file is named <module>.sv is found without listing it.
 INT_SRC_DIR = $(SRC_DIR)/integration
 INT_DIR = $(CURDIR)/integration
-RTL_LIB_ARGS = -y $(SRC_DIR)/modules -y $(INT_SRC_DIR) -Y .sv -I$(SRC_DIR)/modules -I$(INT_SRC_DIR) -I$(INT_DIR)
-RTL_LIB_SOURCES = $(wildcard $(SRC_DIR)/modules/*.sv) $(wildcard $(INT_SRC_DIR)/*.sv)
+RTL_LIB_ARGS = -y $(SRC_DIR) -y $(SRC_DIR)/modules -y $(INT_SRC_DIR) -Y .sv -I$(SRC_DIR)/modules -I$(INT_SRC_DIR) -I$(INT_DIR)
+RTL_LIB_SOURCES = $(wildcard $(SRC_DIR)/*.sv) $(wildcard $(SRC_DIR)/modules/*.sv) $(wildcard $(INT_SRC_DIR)/*.sv)
 INT_NAMES = $(patsubst tb_%.sv,%,$(notdir $(wildcard $(INT_DIR)/tb_*.sv)))
 INT_SIM_TARGETS = $(addprefix sim_int_,$(INT_NAMES))
 INT_COCOTB_NAMES = $(filter $(INT_NAMES),$(patsubst test_%.py,%,$(notdir $(wildcard $(INT_DIR)/test_*.py))))
@@ -190,8 +198,10 @@ SIM_BUILD				= $(SIM_OUTPUTS)/gl/cocotb
 COMPILE_ARGS    += -DGL_TEST
 COMPILE_ARGS    += -DFUNCTIONAL
 COMPILE_ARGS    += -DSIM
-VERILOG_SOURCES += $(PDK_ROOT)/ihp-sg13g2/libs.ref/sg13g2_io/verilog/sg13g2_io.v
-VERILOG_SOURCES += $(PDK_ROOT)/ihp-sg13g2/libs.ref/sg13g2_stdcell/verilog/sg13g2_stdcell.v
+VERILOG_SOURCES += $(PDK_ROOT)/ihp-sg13cmos5l/libs.ref/sg13cmos5l_io/verilog/sg13cmos5l_io.v
+VERILOG_SOURCES += $(PDK_ROOT)/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_stdcell.v
+# sg13cmos5l keeps the cells' UDP primitives in a separate file.
+VERILOG_SOURCES += $(PDK_ROOT)/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_udp.v
 
 # this gets copied in by the GDS action workflow
 VERILOG_SOURCES += $(CURDIR)/gate_level_netlist.v
@@ -212,9 +222,20 @@ ifeq ($(FLOW),sv)
 SIM_BUILD := $(patsubst %/cocotb,%/sv,$(SIM_BUILD))
 endif
 
+ifeq ($(GATES),yes)
+# CI uploads the waveform from test/tb.fst (or tb.vcd).
+COMPILE_ARGS += -DTB_DUMPFILE=\"$(CURDIR)/tb.$(WAVEFORM_EXT)\"
+else
 COMPILE_ARGS += -DTB_DUMPFILE=\"$(SIM_BUILD)/tb.$(WAVEFORM_EXT)\"
+endif
 
 endif
+
+# Removes all simulation outputs. Double colon so cocotb's own clean rules
+# (FLOW=cocotb) still run as well.
+.PHONY: clean
+clean::
+	rm -rf $(SIM_OUTPUTS) results.xml tb.fst tb.vcd
 
 ifeq ($(FLOW),sv)
 
@@ -222,8 +243,34 @@ ifeq ($(FLOW),sv)
 SV_BUILD = $(SIM_BUILD)
 SV_EXE = $(SV_BUILD)/sim.$(WAVEFORM_EXT).vvp
 
+ifeq ($(GATES),yes)
+
+# Gate-level: run only tb.v on the netlist. tb.v prints the pass line, or
+# stops with $fatal. Write a JUnit results.xml for CI from the log (the pass
+# case must not contain the word "failure": CI greps for it), and fail
+# make on a failed test.
+all: $(SV_EXE)
+	rm -f results.xml
+	vvp $(SV_EXE) $(FST) 2>&1 | tee $(SV_BUILD)/sim.log
+	@if grep -q "SystemVerilog test passed" $(SV_BUILD)/sim.log; then \
+	  printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+	    '<testsuites><testsuite name="gl_test" tests="1">' \
+	    '<testcase classname="tb" name="gl_reset_status"/>' \
+	    '</testsuite></testsuites>' > results.xml; \
+	else \
+	  printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+	    '<testsuites><testsuite name="gl_test" tests="1" failures="1">' \
+	    '<testcase classname="tb" name="gl_reset_status"><failure message="tb.v did not pass; see sim.log"/></testcase>' \
+	    '</testsuite></testsuites>' > results.xml; \
+	  exit 1; \
+	fi
+
+else
+
 all: $(MODULE_SIM_TARGETS) $(INT_SIM_TARGETS) $(TOP_SIM_TARGETS) $(SV_EXE)
 	vvp $(SV_EXE) $(FST)
+
+endif
 
 $(SV_EXE): $(VERILOG_SOURCES)
 	mkdir -p $(SV_BUILD)

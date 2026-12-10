@@ -75,12 +75,19 @@ module tb_fifo;
         if (wptr !== 1)
             $fatal(1, "Disabled write advanced wptr to %0d", wptr);
 
+        // d_out is combinational: it shows the oldest word before the read
+        // edge, and the edge only advances rptr.
         @(negedge clk);
         r_en = 1;
+        #1;
+        if (d_out !== 32'h12345678)
+            $fatal(1, "Readback failed: d_out=%h before the read edge", d_out);
         @(posedge clk);
         #1;
-        if (d_out !== 32'h12345678 || rptr !== 1)
-            $fatal(1, "Readback failed: d_out=%h rptr=%0d", d_out, rptr);
+        if (rptr !== 1)
+            $fatal(1, "Read did not advance rptr to 1: %0d", rptr);
+        if (d_out !== 0)
+            $fatal(1, "Empty FIFO d_out=%h, expected 0", d_out);
 
         // Reset the pointers before checking a full FIFO.
         @(negedge clk);

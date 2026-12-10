@@ -170,7 +170,9 @@ module tb_sm_imem;
     endtask
 
     // Expected trace (module-level: Icarus cannot pass unpacked arrays).
-    int exp [16];
+    // A queue, because Icarus 12 (CI) only accepts '{...} assignments to
+    // queues and dynamic arrays, not to fixed-size arrays.
+    int exp [$];
     task automatic check_trace(input string what, input int n);
         check(trace.size() >= n, $sformatf("%s: only %0d instructions completed", what, trace.size()));
         for (int i = 0; i < n && i < trace.size(); i++)

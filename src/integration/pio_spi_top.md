@@ -1,6 +1,6 @@
 # pio_spi_top: how the blocks connect
 
-`pio_spi_top.sv` is one PIO state machine behind an SPI slave. An external SPI
+`src/pio_spi_top.sv` is one PIO state machine behind an SPI slave. An external SPI
 host loads the program over SPI, then exchanges data words with the state
 machine over the same bus. The state machine drives the pads through the GPIO
 controller.

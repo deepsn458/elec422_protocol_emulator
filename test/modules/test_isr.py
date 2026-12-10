@@ -6,24 +6,30 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import FallingEdge, RisingEdge, Timer
 
-MASK32 = 0xFFFFFFFF
+
+# The checks follow tb_isr's DATA_WIDTH parameter (len(dut.din)), so they
+# work at any width.
 
 
-def bits_of(n):
-    """The 5-bit count field encodes 32 as 0."""
-    return 32 if n == 0 else n
+def width(dut):
+    return len(dut.din)
 
 
-def model_shift(q, src, n, right):
-    m = bits_of(n)
+def bits_of(n, w):
+    """The count field encodes DATA_WIDTH as 0."""
+    return w if n == 0 else n
+
+
+def model_shift(q, src, n, right, w):
+    m = bits_of(n, w)
     src &= (1 << m) - 1
     if right:
-        return ((q >> m) | (src << (32 - m))) & MASK32
-    return ((q << m) | src) & MASK32
+        return ((q >> m) | (src << (w - m))) & ((1 << w) - 1)
+    return ((q << m) | src) & ((1 << w) - 1)
 
 
-def model_cnt(cnt, n):
-    return min(cnt + bits_of(n), 32)
+def model_cnt(cnt, n, w):
+    return min(cnt + bits_of(n, w), w)
 
 
 async def setup(dut):
@@ -60,7 +66,7 @@ async def load(dut, value, count):
     dut.load_cnt.value = count
     await tick(dut)
     assert int(dut.q.value) == value
-    assert int(dut.cnt.value) == min(count, 32)
+    assert int(dut.cnt.value) == min(count, width(dut))
 
 
 async def shift(dut, src, n, right):
@@ -70,8 +76,9 @@ async def shift(dut, src, n, right):
     dut.din.value = src
     dut.n.value = n
     dut.dir.value = int(right)
-    exp_q = model_shift(int(dut.q.value), src, n, right)
-    exp_cnt = model_cnt(int(dut.cnt.value), n)
+    w = width(dut)
+    exp_q = model_shift(int(dut.q.value), src, n, right, w)
+    exp_cnt = model_cnt(int(dut.cnt.value), n, w)
     await Timer(1, unit="ns")
     assert int(dut.shift_q.value) == exp_q, f"shift_q {int(dut.shift_q.value):08x} != {exp_q:08x}"
     assert int(dut.shift_cnt.value) == exp_cnt
@@ -83,37 +90,39 @@ async def shift(dut, src, n, right):
 @cocotb.test()
 async def test_isr_directed(dut):
     await setup(dut)
+    w = width(dut)
+    mask = (1 << w) - 1
     assert int(dut.q.value) == 0
     assert int(dut.cnt.value) == 0
 
     # Spec examples: left shift fills the bottom, right shift fills the top.
-    await load(dut, 0x000000A5, 0)
+    await load(dut, 0x5, 0)
     await shift(dut, 0xB, 4, right=False)
-    assert int(dut.q.value) == 0x00000A5B
-    await load(dut, 0xA5000000, 0)
+    assert int(dut.q.value) == 0x5B
+    await load(dut, 0xA5 << (w - 8), 0)
     await shift(dut, 0xB, 4, right=True)
-    assert int(dut.q.value) == 0xBA500000
+    assert int(dut.q.value) == 0xBA << (w - 8)
 
-    # n = 0 means 32 bits; source bits above n are ignored.
-    await shift(dut, 0x01234567, 0, right=True)
-    assert int(dut.q.value) == 0x01234567
-    assert int(dut.cnt.value) == 32
+    # n = 0 means DATA_WIDTH bits; source bits above n are ignored.
+    await shift(dut, 0x01234567 & mask, 0, right=True)
+    assert int(dut.q.value) == 0x01234567 & mask
+    assert int(dut.cnt.value) == w
     await load(dut, 0, 0)
-    await shift(dut, 0xFFFFFFF5, 3, right=False)
+    await shift(dut, 0xFFFFFFF5 & mask, 3, right=False)
     assert int(dut.q.value) == 0x5
 
-    # UART-style receive: eight 1-bit right shifts put the byte in [31:24].
+    # UART-style receive: eight 1-bit right shifts put the byte in the top 8 bits.
     await load(dut, 0, 0)
     for i in range(8):
         await shift(dut, (0x5A >> i) & 1, 1, right=True)
-    assert int(dut.q.value) == 0x5A000000
+    assert int(dut.q.value) == 0x5A << (w - 8)
     assert int(dut.cnt.value) == 8
 
-    # Count saturation and load_cnt clamping.
-    await load(dut, 0, 30)
+    # Count saturation and load_cnt clamping (largest load_cnt the port holds).
+    await load(dut, 0, w - 2)
     await shift(dut, 1, 5, right=False)
-    assert int(dut.cnt.value) == 32
-    await load(dut, 0, 40)
+    assert int(dut.cnt.value) == w
+    await load(dut, 0, 2 * w - 1)
 
 
 @cocotb.test()
@@ -126,13 +135,15 @@ async def test_isr_control(dut):
     idle(dut)
     dut.load.value = 1
     dut.shift.value = 1
-    dut.n.value = 8
+    dut.n.value = 4
     await tick(dut)
     assert int(dut.q.value) == 0
     assert int(dut.cnt.value) == 0
 
     # With ce low, nothing changes.
-    await load(dut, 0x11111111, 4)
+    w = width(dut)
+    pattern = 0x11111111 & ((1 << w) - 1)
+    await load(dut, pattern, 4)
     await FallingEdge(dut.clk)
     dut.ce.value = 0
     idle(dut)
@@ -144,7 +155,7 @@ async def test_isr_control(dut):
     idle(dut)
     dut.load.value = 1
     await tick(dut)
-    assert int(dut.q.value) == 0x11111111
+    assert int(dut.q.value) == pattern
     assert int(dut.cnt.value) == 4
 
     # With ce high but no strobe, the register holds.
@@ -152,7 +163,7 @@ async def test_isr_control(dut):
     dut.ce.value = 1
     idle(dut)
     await tick(dut)
-    assert int(dut.q.value) == 0x11111111
+    assert int(dut.q.value) == pattern
     assert int(dut.cnt.value) == 4
 
     # Reset in the middle of a run.
@@ -166,9 +177,10 @@ async def test_isr_control(dut):
 @cocotb.test()
 async def test_isr_random(dut):
     await setup(dut)
+    w = width(dut)
     rng = random.Random(422)
     for _ in range(2000):
         if rng.randrange(8) == 0:
-            await load(dut, rng.getrandbits(32), rng.randrange(41))
+            await load(dut, rng.getrandbits(w), rng.randrange(2 * w))
         else:
-            await shift(dut, rng.getrandbits(32), rng.randrange(32), rng.randrange(2) == 1)
+            await shift(dut, rng.getrandbits(w), rng.randrange(w), rng.randrange(2) == 1)

@@ -5,6 +5,7 @@
 *.fst
 *.fst.hier
 runs
+tt/
 tt_submission
 src/user_config.json
 src/config_merged.json
@@ -14,3 +15,4 @@ test/**/__pycache__/
 test/results.xml
 test/gate_level_netlist.v
 test/integration/assembler_test_outputs/
+__pycache__/
