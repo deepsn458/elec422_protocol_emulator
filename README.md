@@ -52,7 +52,7 @@ task docker:build
 task docker:harden
 ```
 
-You can also run `make harden` from the repository root after building the image. The flow generates the Tiny Tapeout LibreLane configuration, hardens the design with the IHP SG13CMOS5L PDK (`ihp-sg13cmos5l`) in the official LibreLane container, and prints synthesis and clock warnings. On first use, `task docker:pdk` checks out IHP-Open-PDK at the commit Tiny Tapeout pins into the `elec422-protocol-emulator-pdk-cmos5l` Docker volume; build outputs are written to `runs/wokwi/`. See [docs/hardening.md](docs/hardening.md) for the full flow, the files involved, and the SRAM macro setup.
+You can also run `make harden` from the repository root after building the image. The flow generates the Tiny Tapeout LibreLane configuration, hardens the design with the IHP SG13CMOS5L PDK (`ihp-sg13cmos5l`) in the official LibreLane container, and prints synthesis and clock warnings. On first use, `task docker:pdk` checks out IHP-Open-PDK at the commit Tiny Tapeout pins into the `elec422-protocol-emulator-pdk-cmos5l` Docker volume; build outputs are written to `runs/wokwi/`. Open the final GDS with `task docker:view-gds` (KLayout via WSLg/X11), or run `task docker:render-gds` for an SVG at `runs/wokwi/viewer/layout.svg`. See [docs/hardening.md](docs/hardening.md) for the full flow, the files involved, and the SRAM macro setup.
 
 ### Notes for macOS / Apple Silicon
 

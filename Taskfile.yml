@@ -81,11 +81,13 @@ tasks:
         --mount 'type=volume,source={{.PDK_VOLUME}},target=/home/vscode/ttsetup/pdk'
         -w /workspace {{.DOCKER_IMAGE}}
         make harden-config
-      # Start from an empty run folder (as CI does): LibreLane would otherwise
-      # resume the old run and reload its configs. --force-run-dir needs the
-      # folder to exist.
-      - rm -rf runs/wokwi
-      - mkdir -p runs/wokwi
+      # Start from an empty run folder (as CI does). The directory is created
+      # in the container because Docker Desktop may own the mounted runs/ dir.
+      - >-
+        "{{.DOCKER_CLI}}" run --platform {{.DOCKER_PLATFORM}} --rm
+        --mount 'type=bind,source={{.MOUNT_SOURCE}},target=/workspace'
+        -w /workspace {{.DOCKER_IMAGE}}
+        bash -lc 'rm -rf runs/wokwi && mkdir -p runs/wokwi && chmod 777 runs/wokwi'
       # LibreLane runs as the host user, so that user must own the PDK volume.
       - >-
         "{{.DOCKER_CLI}}" run --platform {{.DOCKER_PLATFORM}} --rm --user root
@@ -105,3 +107,41 @@ tasks:
         --mount 'type=bind,source={{.MOUNT_SOURCE}},target=/workspace'
         -w /workspace {{.DOCKER_IMAGE}}
         make harden-warnings
+
+  docker:render-gds:
+    desc: Render the final GDS as an SVG that can be opened in a browser
+    preconditions:
+      - sh: test -f runs/wokwi/final/gds/tt_um_deepsn458_pio_spi_top.gds
+        msg: Run task docker:harden first to generate the final GDS.
+    cmds:
+      - >-
+        "{{.DOCKER_CLI}}" run --platform {{.DOCKER_PLATFORM}} --rm --memory=10GB
+        --user '{{.USER_ID}}' -e HOME=/tmp
+        --mount 'type=bind,source={{.MOUNT_SOURCE}},target=/workspace'
+        -w /workspace {{.DOCKER_IMAGE}}
+        bash -lc 'source /ttsetup/venv/bin/activate &&
+        python /ttsetup/tt-support-tools/tt_tool.py --ihp --create-svg &&
+        mkdir -p runs/wokwi/viewer &&
+        mv gds_render.svg runs/wokwi/viewer/layout.svg'
+
+  docker:view-gds:
+    desc: Open the final GDS in KLayout with the CMOS5L layer palette (WSLg/X11)
+    interactive: true
+    preconditions:
+      - sh: test -f runs/wokwi/final/gds/tt_um_deepsn458_pio_spi_top.gds
+        msg: Run task docker:harden first to generate the final GDS.
+      - sh: test -S /tmp/.X11-unix/X0
+        msg: An X11 display is needed; use task docker:render-gds for a browser SVG.
+    cmds:
+      - >-
+        "{{.DOCKER_CLI}}" run --platform {{.DOCKER_PLATFORM}} --rm -it --memory=4GB
+        --user '{{.USER_ID}}' -e HOME=/tmp -e DISPLAY -e QT_X11_NO_MITSHM=1
+        -e KLAYOUT_PATH=/home/vscode/ttsetup/pdk/ihp-sg13cmos5l/libs.tech/klayout
+        --mount 'type=bind,source={{.MOUNT_SOURCE}},target=/workspace'
+        --mount 'type=bind,source=/tmp/.X11-unix,target=/tmp/.X11-unix'
+        --mount 'type=volume,source={{.PDK_VOLUME}},target=/home/vscode/ttsetup/pdk,readonly'
+        -w /workspace {{.DOCKER_IMAGE}}
+        klayout -ne -rx
+        -nn /home/vscode/ttsetup/pdk/ihp-sg13cmos5l/libs.tech/klayout/tech/sg13cmos5l.lyt
+        -l /home/vscode/ttsetup/pdk/ihp-sg13cmos5l/libs.tech/klayout/tech/sg13cmos5l.lyp
+        /workspace/runs/wokwi/final/gds/tt_um_deepsn458_pio_spi_top.gds

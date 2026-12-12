@@ -3,7 +3,7 @@ TT_TOOL = ./tt/tt_tool.py
 # (there is no --pdk option). Same flag TinyTapeout/tt-gds-action@ihp-cmos5l uses.
 TT_ARGS = --ihp
 
-.PHONY: harden harden-config harden-warnings
+.PHONY: harden harden-config harden-warnings tt
 
 harden:
 	task docker:harden

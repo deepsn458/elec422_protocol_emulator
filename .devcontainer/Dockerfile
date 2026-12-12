@@ -30,3 +30,6 @@ RUN umask 022 && \
 
 # Install LibreLane
 RUN /ttsetup/venv/bin/pip install librelane==3.1.0.dev3
+
+# Interactive inspection of the final GDS through the host's X11 display.
+RUN apt-get update -qq && apt-get install -y --no-install-recommends klayout && rm -rf /var/lib/apt/lists/*

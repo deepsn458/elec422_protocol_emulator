@@ -12,19 +12,24 @@ required to use, on a **6x4 tile** (1289.28 x 710.64 µm). It contains one IHP S
 
 ```bash
 task docker:build      # once, and after changing .devcontainer/Dockerfile
-rm -rf tt              # only after changing the tt-support-tools branch (see tt/ below)
 task docker:harden     # or: make harden
+task docker:view-gds   # open the final layout in KLayout (WSLg/X11)
+task docker:render-gds # write a browser-viewable SVG
 ```
 
 Results go to `runs/wokwi/`; the final views are in `runs/wokwi/final/`.
+The SVG is `runs/wokwi/viewer/layout.svg`. KLayout opens the GDS with the
+CMOS5L technology and layer palette; zoom to the bottom-left corner to see
+the SRAM and its Metal4 power stripes. The SVG is useful for a quick whole-tile
+view, while KLayout lets you toggle layers and inspect the macro pins.
 
 ## What `task docker:harden` does, step by step
 
 | # | Step | Runs in | What happens |
 |---|------|---------|--------------|
 | 1 | `docker:pdk` | dev image, as root | Installs the PDK into the PDK volume on first use. It checks out IHP-Open-PDK at commit `2bbec75`, the commit Tiny Tapeout pins, and writes `ihp-sg13cmos5l/SOURCES`. Later runs see the marker and skip this step. |
-| 2 | `make harden-config` | dev image | Copies tt-support-tools to `tt/` if it is missing. Then runs `tt_tool.py --ihp --create-user-config`, which reads `info.yaml` and writes `src/user_config.json`. It then merges that file with `src/config.json` into `src/config_merged.json`. |
-| 3 | `rm -rf runs/wokwi` and `mkdir -p runs/wokwi` | host | Starts from an empty run folder, the way CI does. LibreLane would otherwise resume an old run and reload its stale configs. `--force-run-dir` needs the folder to exist. |
+| 2 | `make harden-config` | dev image | Checks that `tt/` matches the pinned tools in the image, saving any stale or modified copy under `runs/tt-backups/` before replacing it. Then runs `tt_tool.py --ihp --create-user-config`, which reads `info.yaml` and writes `src/user_config.json`. It merges that file with `src/config.json` into `src/config_merged.json`. |
+| 3 | `rm -rf runs/wokwi` and `mkdir -p runs/wokwi` | dev image | Starts from an empty run folder, the way CI does. LibreLane would otherwise resume an old run and reload its stale configs. `--force-run-dir` needs the folder to exist. Running this in the container also handles Docker Desktop's mounted-directory ownership. |
 | 4 | `chown` of the PDK volume | dev image, as root | LibreLane runs as your host user, so that user must own the volume. |
 | 5 | LibreLane | `ghcr.io/librelane/librelane:3.1.0.dev3` | Runs `python3 -m librelane --manual-pdk --pdk ihp-sg13cmos5l ... src/config_merged.json` from the repository root. That root is on the Python path, which is how the project plugin (below) gets loaded. |
 | 6 | `make harden-warnings` | dev image | `tt_tool.py --ihp --print-warnings`: prints the synthesis and clock warnings. |
@@ -41,8 +46,8 @@ The LibreLane version, PDK commit and tools branch all match Tiny Tapeout's
 | `Taskfile.yml` | Defines the Docker tasks: `docker:build`, `docker:run`, `docker:pdk` and `docker:harden`. Its variables pin the PDK name, the IHP PDK commit (`IHP_PDK_REV`), the LibreLane image and the PDK volume name. |
 | `Makefile` (root) | `make harden` calls `task docker:harden`. `harden-config` and `harden-warnings` call `tt_tool.py` with `--ihp`. On the `ihp-sg13cmos5l` tools branch, `--ihp` means cmos5l, and there is no `--pdk` option. |
 | `.devcontainer/Dockerfile` | The dev image (`elec422-protocol-emulator:dev`). It contains Icarus, Verilator, Python, tt-support-tools (branch `ihp-sg13cmos5l`, cloned to `/ttsetup/tt-support-tools`) and `librelane==3.1.0.dev3`. It also sets `PDK=ihp-sg13cmos5l`. |
-| `.devcontainer/copy_tt_support_tools.sh` | Copies the image's tt-support-tools into `./tt`, but only if `./tt` doesn't already exist. |
-| `tt/` (gitignored) | Local copy of tt-support-tools: `tt_tool.py`, tile DEF templates in `tt/tech/ihp-sg13cmos5l/def/`, and precheck. It is never refreshed automatically, so delete it after a tools-branch change. |
+| `.devcontainer/copy_tt_support_tools.sh` | Keeps `./tt` at the exact image revision; backs up an existing different copy under `runs/tt-backups/`. |
+| `tt/` (gitignored) | Local copy of the pinned tt-support-tools: `tt_tool.py`, tile DEF templates in `tt/tech/ihp-sg13cmos5l/def/`, and precheck. |
 | Docker volume `elec422-protocol-emulator-pdk-cmos5l` | The PDK, a plain IHP-Open-PDK checkout. It is mounted at `/home/vscode/ttsetup/pdk`. LibreLane's PDK downloader (ciel) can't fetch cmos5l, which is why `--manual-pdk` is used. The old `elec422-protocol-emulator-pdk` volume (sg13g2) is no longer used. |
 
 ### Design inputs
@@ -82,6 +87,7 @@ The LibreLane version, PDK commit and tools branch all match Tiny Tapeout's
 |------|------|
 | `runs/wokwi/` (gitignored) | One numbered folder per LibreLane step, each with its logs and reports, e.g. `06-yosys-synthesis/`, `13-openroad-floorplan/`. It is deleted at the start of every `docker:harden`; rename it first if you want to keep a run. |
 | `runs/wokwi/final/` | Final views: `gds/`, `lef/`, the netlist `nl/`, `pnl/`, `spef/`, and `metrics.json`. |
+| `runs/wokwi/viewer/layout.svg` | Browser-viewable SVG rendered from the final GDS by `task docker:render-gds`. |
 
 ### CI and gate-level test
 
@@ -129,11 +135,11 @@ The SRAM settings in `src/config.json`:
 | ORD-2013 `LEF master RM_IHPSG13_1P_64x16_c2 not found` | No `MACROS` entry, and no way to power the macro. | The SRAM settings and plugin above. |
 | Detailed routing crash: `AssertionError: Could not match violation line '<?xml ...'` | Two `docker:harden` runs at once. Both use `runs/wokwi`, so the second one's `rm -rf` deleted the first run's folder, and both wrote into the same step folder. | Run only one harden at a time (check `docker ps` first), then rerun from scratch. |
 
-## Status (local runs with the SRAM macro, 2026-12-08)
+## Status (local run with the SRAM macro, 2026-12-12)
 
 The flow completes (`Flow complete`, 74 steps) and writes
 `runs/wokwi/final/gds/tt_um_deepsn458_pio_spi_top.gds`. The latest run used `CLOCK_PERIOD` 40 ns
-(25 MHz). It was a clean run from an empty `runs/wokwi` and took about 34 minutes. The 2026-12-06
+(25 MHz). It was a clean run from an empty `runs/wokwi` and took about 23 minutes. The 2026-12-06
 runs at 20 ns failed setup timing at the slow corner; see open item 1.
 
 | Check | Result |
@@ -141,18 +147,18 @@ runs at 20 ns failed setup timing at the slow corner; see open item 1.
 | LVS (netgen) | Clean: 0 errors, 0 unmatched nets, pins or devices |
 | KLayout DRC (`ihp-sg13cmos5l.drc`) | 0 errors |
 | Detailed routing DRC | 0 |
-| Antenna | 0 violating nets; 35 antenna cells, including the SRAM pin diodes |
-| Power connectivity / IR drop (step `58-openroad-irdropreport`) | Fully connected. Worst-case IR drop is 0.13 mV on VPWR. |
+| Antenna | 0 violating nets; 39 antenna cells, including the SRAM pin diodes |
+| Power connectivity / IR drop (step `58-openroad-irdropreport`) | VPWR and VGND fully connected. Worst-case IR drop is 0.068 mV on VPWR. |
 | `ExtendPowerStripes` | Replaced 6 tile stripes per net with 7 on the SRAM's own columns: array L 2 pairs, band 2, array R 3 |
 | Magic illegal overlap | 16. This is expected and waived (`ERROR_ON_ILLEGAL_OVERLAPS 0`): it is the LEF obstruction bar the stripes cross. |
-| Hold timing | Met at all corners (worst +0.12 ns, fast corner) |
+| Hold timing | Met at all corners (worst +0.116 ns, fast corner) |
 | Setup timing, typ corner (1.20 V, 25 °C) | Met: +4.71 ns at `CLOCK_PERIOD` 40 ns |
 | Setup timing, fast corner (1.32 V, −40 °C) | Met: +7.21 ns |
-| Setup timing, slow corner (1.08 V, 125 °C) | Met: +0.15 ns, 0 violating endpoints (at 20 ns it failed: −4.55 ns worst, 68 endpoints) |
+| Setup timing, slow corner (1.08 V, 125 °C) | Met: +0.153 ns, 0 violating endpoints (at 20 ns it failed: −4.55 ns worst, 68 endpoints) |
 | Max capacitance | 4 small violations on SRAM `A_DOUT[*]` pins at every corner |
 | Max fanout | 45 warnings at every corner |
 | Max slew | 0 |
-| Utilization | About 10 % of the 6x4 tile (5930 standard cells, 453 flip-flops, 1 macro) |
+| Utilization | About 10 % of the 6x4 tile (5812 standard cells, 453 sequential cells, 1 macro) |
 
 Expected warnings, not problems:
 - **`PSM-0038` / `PSM-0069` unconnected-power messages.** All of them (about 1000) come from step
