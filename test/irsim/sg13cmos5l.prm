@@ -1,0 +1,21 @@
+; IRSIM parameters for sg13cmos5l low-voltage devices.
+; ROUGH ESTIMATES, NOT CALIBRATED: do not use for timing.
+lambda     0.01     ; microns per unit; IRSIM truncates anything smaller to 0
+capga      0.0154   ; gate capacitance, pF/um^2 (2.24 nm oxide)
+capda      0.0010   ; n diffusion area, pF/um^2
+capdp      0.0003   ; n diffusion perimeter, pF/um
+cappda     0.0010   ; p diffusion area, pF/um^2
+cappdp     0.0003   ; p diffusion perimeter, pF/um
+lowthresh  0.4      ; logic low, as a fraction of Vdd
+highthresh 0.6      ; logic high, as a fraction of Vdd
+cntpullup  0
+diffperim  0
+subparea   0
+diffext    0
+;          type      context       W(um) L(um) ohms
+resistance n-channel dynamic-high  1.0   0.13  6000
+resistance n-channel dynamic-low   1.0   0.13  2500
+resistance n-channel static        1.0   0.13  2500
+resistance p-channel dynamic-high  1.0   0.13  6000
+resistance p-channel dynamic-low   1.0   0.13  14000
+resistance p-channel static        1.0   0.13  6000
