@@ -326,7 +326,7 @@ module sm_no_smx_instr #(
   );
 
   // Scratch registers. Port 1 always reads X, port 2 always reads Y.
-  // The regfile writes on the falling clock edge.
+  // The regfile writes on the rising clock edge.
   logic        xy_we;
   logic [1:0]  xy_addr;
   logic [DATA_WIDTH-1:0] xy_wdata;
@@ -509,24 +509,16 @@ module sm_no_smx_instr #(
   // Conditions and stalls
   // ---------------------------------------------------------------------------
 
-  // The regfile writes X/Y at the falling edge, so by the next rising edge
-  // X and Y already show a JMP X--/Y-- decrement. Sample the "nonzero before
-  // decrement" test at the same falling edge.
-  logic x_nz_q, y_nz_q;
-
-  always_ff @(negedge clk) begin
-    x_nz_q <= (x != '0);
-    y_nz_q <= (y != '0);
-  end
-
+  // The regfile writes X/Y at the rising edge that ends the instruction, so
+  // JMP X--/Y-- still tests the value from before the decrement.
   logic jmp_cond;
   always_comb begin
     case (arg1)
       3'd0:    jmp_cond = 1'b1;                     // always
       3'd1:    jmp_cond = (x == '0);                // !X
-      3'd2:    jmp_cond = x_nz_q;                   // X--
+      3'd2:    jmp_cond = (x != '0);                // X--
       3'd3:    jmp_cond = (y == '0);                // !Y
-      3'd4:    jmp_cond = y_nz_q;                   // Y--
+      3'd4:    jmp_cond = (y != '0);                // Y--
       3'd5:    jmp_cond = (x != y);                 // X!=Y
       3'd6:    jmp_cond = gpio_in[jmp_pin];         // PIN
       default: jmp_cond = (osr_cnt < pull_thresh);  // !OSRE

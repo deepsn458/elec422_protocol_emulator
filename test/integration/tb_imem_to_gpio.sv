@@ -324,8 +324,8 @@ module tb_imem_to_gpio;
 
     // ------------------------------------------------------------------------
     // Helpers. The testbench changes inputs 1 ns after the rising edge and
-    // checks results at the same point. Inputs must not change near the
-    // falling edge because the scratch registers are written there.
+    // checks results at the same point. All registers, including the
+    // scratch registers, are written at the rising edge.
     // ------------------------------------------------------------------------
 
     initial clk = 0;
@@ -611,7 +611,7 @@ module tb_imem_to_gpio;
     endtask
 
     task automatic test_jmp_x_dec_loop();
-        // X-- loop, cycle by cycle. The regfile writes X at the falling
+        // X-- loop, cycle by cycle. The regfile writes X at the rising
         // edge; the branch must still use X before the decrement.
         reset_all();
         load("test_jmp_x_dec_loop");
@@ -621,12 +621,12 @@ module tb_imem_to_gpio;
         for (int i = 3; i >= 0; i--) begin
             int comp = i - 1;
             @(negedge clk);
-            #1;     // after the regfile write, before the PC update
-            check(dut.x, comp[15:0], "loop: x after falling edge");
+            #1;     // mid-cycle, before the regfile write and the PC update
             check(dut.branch_addr, (i != 0) ? 1 : 2, "loop: branch_addr");
             @(posedge clk);
             #1;
             check(pc, (i != 0) ? 1 : 2, "loop: pc");
+            check(dut.x, comp[15:0], "loop: x after rising edge");
         end
     endtask
 

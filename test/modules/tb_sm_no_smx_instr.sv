@@ -270,8 +270,8 @@ module tb_sm_no_smx_instr;
 
     // ------------------------------------------------------------------------
     // Helpers. The testbench changes inputs 1 ns after the rising edge and
-    // checks results at the same point. Inputs must not change near the
-    // falling edge because the scratch registers are written there.
+    // checks results at the same point. All registers, including the
+    // scratch registers, are written at the rising edge.
     // ------------------------------------------------------------------------
 
     initial clk = 0;
@@ -658,7 +658,7 @@ module tb_sm_no_smx_instr;
 
     task automatic test_jmp_x_dec_loop();
         // ====================================================================
-        // 6. X-- loop, cycle by cycle. The regfile writes X at the falling
+        // 6. X-- loop, cycle by cycle. The regfile writes X at the rising
         //    edge; the branch must still use X before the decrement.
         // ====================================================================
         reset_all();
@@ -673,13 +673,13 @@ module tb_sm_no_smx_instr;
             int comp = i-1;
             $display("pc: %h",pc);
             @(negedge clk);
-            #1;     // after the regfile write, before the PC update
+            #1;     // mid-cycle, before the regfile write and the PC update
             $display("i-1: %h x: %h",i-1, dut.x);
-            check(dut.x, comp[15:0], "loop: x after falling edge");
             check(dut.branch_addr, (i != 0) ? 1 : 2, "loop: branch_addr");
             @(posedge clk);
             #1;
             check(pc, (i != 0) ? 1 : 2, "loop: pc");
+            check(dut.x, comp[15:0], "loop: x after rising edge");
         end
     endtask
 

@@ -106,7 +106,7 @@ These are plain `assign`s that slice the config registers into named fields (`wr
 
 **clockdiv**: `tick` is high for one cycle every `INT + FRAC/256` cycles on average. The SM only runs program instructions when `ce = en & tick & !booting`. The clock itself is never divided. `clkdiv_restart` resets the divider so it ticks on the next cycle. The divider is also held in reset during boot.
 
-**regfile (X, Y)**: instantiated with `NUMREGS = 3`, and register 0 is the hardwired zero. The two read ports are tied permanently to X (`src_reg_1 = 1`) and Y (`src_reg_2 = 2`). JMP X!=Y needs both at once, so `x` and `y` are always available. One write port (`xy_we`, `xy_addr`, `xy_wdata`) is enough, because no instruction writes both. **The regfile writes on the falling clock edge**; see section 7 for why this matters.
+**regfile (X, Y)**: instantiated with `NUMREGS = 3`, and register 0 is the hardwired zero. The two read ports are tied permanently to X (`src_reg_1 = 1`) and Y (`src_reg_2 = 2`). JMP X!=Y needs both at once, so `x` and `y` are always available. One write port (`xy_we`, `xy_addr`, `xy_wdata`) is enough, because no instruction writes both. The regfile writes on the rising clock edge, so a new value is visible to the next instruction; section 7 shows this for `jmp x--`.
 
 **isr**: `n` is the instruction's bit-count field (`arg2`), and `dir` is IN_SHIFTDIR. `ce` is tied to 1 because the SM gates the `load`/`shift` strobes itself. The isr's synchronous `rst` is driven by `rst | restart | isr_clear`. That reset is also how PUSH and autopush clear the ISR (section 8).
 
@@ -192,27 +192,24 @@ If bit 4 (`rel`) is set, `SM_ID` is added to the low two bits, modulo 4. For exa
 |---|---|---|
 | 0 | always | 1 |
 | 1 | `!x` | `x == 0` |
-| 2 | `x--` | `x_nz_q` (X was nonzero **before** the decrement) |
+| 2 | `x--` | `x != 0` (X **before** the decrement) |
 | 3 | `!y` | `y == 0` |
-| 4 | `y--` | `y_nz_q` |
+| 4 | `y--` | `y != 0` (Y **before** the decrement) |
 | 5 | `x!=y` | `x != y` |
 | 6 | `pin` | `gpio_in[JMP_PIN]` |
 | 7 | `!osre` | `osr_cnt < pull_thresh` |
 
-**Why `x_nz_q` exists.** `jmp x--` must branch on the *old* X and also write X−1. 
-The regfile writes at the **falling** edge, so by the next rising edge (when the PC samples `branch_addr`), 
-`x` already shows the new value. A test written as `x != 0` would therefore use the wrong value. 
-`x_nz_q` is a flop clocked on the same falling edge. Nonblocking assignment means it captures `x != 0` **before** the write lands:
+**Why `jmp x--` works.** It must branch on the *old* X and also write X−1.
+The regfile and the PC both update at the rising edge that ends the instruction, so `x` still
+holds the old value while `jmp_cond` and `branch_addr` are computed:
 
 ```
-cycle:       |---- jmp x-- ----|
-clk:         ‾‾‾‾‾‾‾‾\________/‾‾‾
-x:           1       |  0              <- regfile writes x-1 at the falling edge
-x_nz_q:      ?       |  1              <- sampled from the old x at the same edge
-branch:                       ^ PC samples here: taken (x was 1)
+cycle:       |---- jmp x-- ----|---- next ----
+x:           1                 |  0              <- regfile writes x-1 at the rising edge
+branch:                        ^ PC samples here: taken (x was 1)
 ```
 
-If the regfile is ever changed to write on the rising edge, delete `x_nz_q`/`y_nz_q` and use `x != 0` / `y != 0`.
+The next instruction already sees the new value.
 
 ### Stall conditions
 
@@ -354,7 +351,7 @@ The `always_ff @(posedge clk)` block holds the SM's own state:
 ## 12. Things to know when integrating
 
 - **FIFO:** `tx_data` must show the oldest word while `tx_empty` is 0. The current `fifo.sv` outputs data one cycle *after* `r_en` and keeps `full`/`empty` internal. It needs a fall-through output plus `full`, `empty` and level ports.
-- **Timing:** the regfile's write path has half a clock period (rising edge to falling edge). Testbench inputs should change just after the rising edge, not at the falling edge.
+- **Timing:** everything in the SM, including the regfile, is clocked on the rising edge. Testbench inputs should change just after the rising edge.
 - **X and Y have no reset.** Programs must initialise them (there is no forced-instruction path for the host to do it).
 - **Memory:** the SM expects a synchronous read, like the IHP SRAM (section 1b). A memory with a combinational read would need `mem_addr` registered first.
 - **Loading:** the host writes the program to 0–31 and the config to 32–39, then releases the SM's reset. The SM is ready to run 8 cycles later.
