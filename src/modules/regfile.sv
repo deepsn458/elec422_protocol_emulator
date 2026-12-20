@@ -25,7 +25,7 @@ module regfile #(
 
     // Three ported register file
     // Read src regs to ports combinationally (src_reg_1/r_data_1, src_reg_2/r_data_2)
-    // Write to dest reg occurs on falling edge of clock
+    // Write to dest reg occurs on rising edge of clock
     // Register 0 hardwired to 0
 
     // IMPORTANT:
@@ -34,7 +34,7 @@ module regfile #(
     // - No out of bounds checking is done. Processor is expected not to write to or read
     //   from an out of bounds register (aka read reg7 if only 6 registers exist)
 
-    always_ff @(negedge clk) begin
+    always_ff @(posedge clk) begin
         if (w_en && (dest_reg != 0)) begin
             rf[dest_reg] <= w_data;
         end
