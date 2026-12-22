@@ -1,0 +1,3 @@
+| units: 1 tech: ihp-sg13cmos5l format: MIT
+p in Vdd out 13 112
+n in Gnd out 13 74
