@@ -15,6 +15,9 @@ task docker:build      # once, and after changing .devcontainer/Dockerfile
 task docker:harden     # or: make harden
 task docker:view-gds   # open the final layout in KLayout (WSLg/X11)
 task docker:render-gds # write a browser-viewable SVG
+task docker:magic-setup # once per XQuartz session: let Docker draw on the X server
+task docker:magic      # open Magic with the cmos5l technology
+task docker:magic-gds  # open Magic with the final GDS loaded
 ```
 
 Results go to `runs/wokwi/`; the final views are in `runs/wokwi/final/`.
@@ -43,7 +46,7 @@ The LibreLane version, PDK commit and tools branch all match Tiny Tapeout's
 
 | Path | Role |
 |------|------|
-| `Taskfile.yml` | Defines the Docker tasks: `docker:build`, `docker:run`, `docker:pdk` and `docker:harden`. Its variables pin the PDK name, the IHP PDK commit (`IHP_PDK_REV`), the LibreLane image and the PDK volume name. |
+| `Taskfile.yml` | Defines the Docker tasks: `docker:build`, `docker:run`, `docker:pdk`, `docker:harden`, the GDS viewers (`docker:render-gds`, `docker:view-gds`) and Magic (`docker:magic-setup`, `docker:magic`, `docker:magic-gds`). Its variables pin the PDK name, the IHP PDK commit (`IHP_PDK_REV`), the LibreLane image and the PDK volume name. |
 | `Makefile` (root) | `make harden` calls `task docker:harden`. `harden-config` and `harden-warnings` call `tt_tool.py` with `--ihp`. On the `ihp-sg13cmos5l` tools branch, `--ihp` means cmos5l, and there is no `--pdk` option. |
 | `.devcontainer/Dockerfile` | The dev image (`elec422-protocol-emulator:dev`). It contains Icarus, Verilator, Python, tt-support-tools (branch `ihp-sg13cmos5l`, cloned to `/ttsetup/tt-support-tools`) and `librelane==3.1.0.dev3`. It also sets `PDK=ihp-sg13cmos5l`. |
 | `.devcontainer/copy_tt_support_tools.sh` | Keeps `./tt` at the exact image revision; backs up an existing different copy under `runs/tt-backups/`. |

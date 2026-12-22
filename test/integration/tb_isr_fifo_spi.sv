@@ -180,19 +180,20 @@ module tb_isr_fifo_spi;
         end
     endtask
 
-    // Pop one word onto spi_slave's tx_data, then run one SPI frame.
+    // Send the oldest word in one SPI frame, then pop it. The FIFO's d_out
+    // is first-word fall-through: it already shows the oldest word, so
+    // spi_slave picks it up from tx_data while cs_n is high, before the
+    // master starts the frame.
     task automatic pop_and_send();
-        @(negedge clk);
-        rx_pop = 1;
-        @(negedge clk);
-        rx_pop = 0;
-        // The slave picks up tx_data while cs_n is high, so the popped word
-        // is in place before the master starts the frame.
         @(negedge clk);
         start = 1;
         @(negedge clk);
         start = 0;
         wait (!busy);
+        @(negedge clk);
+        rx_pop = 1;
+        @(negedge clk);
+        rx_pop = 0;
     endtask
 
     task automatic pass_test(input logic pol, input logic pha, input logic dir);

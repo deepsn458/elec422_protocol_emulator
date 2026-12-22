@@ -13,8 +13,9 @@
 // in order, the words the master sent. Passes cover every CPOL / CPHA mode
 // with both OSR shift directions.
 //
-// The FIFO's d_out is registered (not first-word fall-through), so each
-// word needs a pop cycle before the OSR load can see it.
+// The FIFO's d_out is first-word fall-through: it shows the oldest word
+// before the pop. As in the state machine's PULL, the OSR loads that word
+// and the FIFO pops it in the same cycle.
 module tb_spi_fifo_osr;
     parameter DATA_WIDTH = 16;
     parameter DW_BITS    = $clog2(DATA_WIDTH);
@@ -161,15 +162,12 @@ module tb_spi_fifo_osr;
     // (n = 0) and capture them in check.
     task automatic pull_and_out(output logic [DATA_WIDTH-1:0] check,
                                 input string name);
-        // Pop: d_out takes the next word at this clk edge.
+        // PULL: load the OSR from the FIFO and pop it at the same edge.
         @(negedge clk);
-        tx_pop = 1;
-        @(negedge clk);
-        tx_pop = 0;
-
-        // PULL: load the OSR from the FIFO.
+        tx_pop   = 1;
         osr_load = 1;
         @(negedge clk);
+        tx_pop   = 0;
         osr_load = 0;
         if (osr_cnt !== '0) begin
             failures++;

@@ -36,6 +36,22 @@ vars:
       else
         wslpath -w '{{.ROOT_DIR}}'
       fi
+  GDS: runs/wokwi/final/gds/tt_um_deepsn458_pio_spi_top.gds
+  # macOS reaches XQuartz over TCP; WSLg and Linux share the X11 socket.
+  X11_ARGS:
+    sh: |
+      if [ "$(uname)" = Darwin ]; then
+        printf '%s' '-e DISPLAY=host.docker.internal:0'
+      else
+        printf '%s' "-e DISPLAY --mount type=bind,source=/tmp/.X11-unix,target=/tmp/.X11-unix"
+      fi
+  MAGIC_DOCKER: >-
+    "{{.DOCKER_CLI}}" run --platform {{.DOCKER_PLATFORM}} --rm -it --memory=8GB
+    --user '{{.USER_ID}}' -e HOME=/tmp -e PDK_ROOT=/pdk -e PDK={{.PDK}} {{.X11_ARGS}}
+    --mount 'type=bind,source={{.MOUNT_SOURCE}},target=/workspace'
+    --mount 'type=volume,source={{.PDK_VOLUME}},target=/pdk,readonly'
+    -w /workspace/runs/magic {{.LIBRELANE_IMAGE}}
+    magic -d XR -rcfile /pdk/{{.PDK}}/libs.tech/magic/{{.PDK}}.magicrc
 
 tasks:
   docker:build:
@@ -145,3 +161,70 @@ tasks:
         -nn /home/vscode/ttsetup/pdk/ihp-sg13cmos5l/libs.tech/klayout/tech/sg13cmos5l.lyt
         -l /home/vscode/ttsetup/pdk/ihp-sg13cmos5l/libs.tech/klayout/tech/sg13cmos5l.lyp
         /workspace/runs/wokwi/final/gds/tt_um_deepsn458_pio_spi_top.gds
+
+  # Magic runs in the LibreLane image and draws on an X server on the host:
+  # XQuartz on macOS (over TCP), or the WSLg/X11 socket on Windows and Linux.
+  # Run docker:magic-setup first, then docker:magic or docker:magic-gds.
+  # Magic's working folder is runs/magic/, so files it writes end up there.
+  docker:magic-setup:
+    desc: Start the X server and let Docker containers draw on it (run before docker:magic)
+    preconditions:
+      - sh: '[ "$(uname)" != Darwin ] || [ -d /Applications/Utilities/XQuartz.app ]'
+        msg: 'XQuartz is not installed. Install it with: brew install --cask xquartz'
+      - sh: '[ "$(uname)" != Darwin ] || [ "$(defaults read org.xquartz.X11 nolisten_tcp 2>/dev/null)" = 0 ]'
+        msg: >-
+          XQuartz refuses connections from Docker. In XQuartz, open Settings > Security,
+          turn on "Allow connections from network clients", quit XQuartz, and run this task again.
+      - sh: '[ "$(uname)" = Darwin ] || [ -S /tmp/.X11-unix/X0 ]'
+        msg: No X11 display found at /tmp/.X11-unix/X0. On Windows, use WSL 2 with WSLg.
+    cmds:
+      - |
+        if [ "$(uname)" != Darwin ]; then
+          echo "X11 display found; nothing to set up."
+          exit 0
+        fi
+        open -a XQuartz
+        for i in $(seq 30); do
+          /opt/X11/bin/xhost +localhost > /dev/null 2>&1 && break
+          sleep 1
+        done
+        if ! /opt/X11/bin/xhost +localhost; then
+          echo "XQuartz did not start." >&2
+          exit 1
+        fi
+        if ! nc -z localhost 6000; then
+          echo "XQuartz is not accepting network connections. Quit XQuartz and run this task again." >&2
+          exit 1
+        fi
+        echo "XQuartz is ready. This lasts until XQuartz quits."
+
+  docker:magic:
+    desc: Open Magic with the ihp-sg13cmos5l technology (no layout loaded)
+    interactive: true
+    preconditions:
+      - sh: '[ "$(uname)" = Darwin ] && nc -z localhost 6000 || [ "$(uname)" != Darwin ] && [ -S /tmp/.X11-unix/X0 ]'
+        msg: No X server is accepting connections. Run task docker:magic-setup first.
+    cmds:
+      - mkdir -p runs/magic
+      - '{{.MAGIC_DOCKER}}'
+
+  docker:magic-gds:
+    desc: Open Magic with the final GDS loaded
+    interactive: true
+    preconditions:
+      - sh: '[ "$(uname)" = Darwin ] && nc -z localhost 6000 || [ "$(uname)" != Darwin ] && [ -S /tmp/.X11-unix/X0 ]'
+        msg: No X server is accepting connections. Run task docker:magic-setup first.
+      - sh: test -f {{.GDS}}
+        msg: Run task docker:harden first to generate the final GDS.
+    cmds:
+      - mkdir -p runs/magic
+      # Loading the full chip takes a minute or two under emulation.
+      - >-
+        printf '%s\n'
+        'source /pdk/{{.PDK}}/libs.tech/magic/read_sram_gds.tcl'
+        'gds read /workspace/{{.GDS}}'
+        'load tt_um_deepsn458_pio_spi_top'
+        'select top cell'
+        'view'
+        > runs/magic/load_gds.tcl
+      - '{{.MAGIC_DOCKER}} /workspace/runs/magic/load_gds.tcl'
