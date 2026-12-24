@@ -20,6 +20,8 @@ task docker:magic      # open Magic with the cmos5l technology
 task docker:magic-gds  # open Magic with the final GDS loaded
 ```
 
+See [magic.md](magic.md) for setting up Magic, including the one-time XQuartz setup on macOS.
+
 Results go to `runs/wokwi/`; the final views are in `runs/wokwi/final/`.
 The SVG is `runs/wokwi/viewer/layout.svg`. KLayout opens the GDS with the
 CMOS5L technology and layer palette; zoom to the bottom-left corner to see
