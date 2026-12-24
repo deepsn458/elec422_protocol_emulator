@@ -1,0 +1,79 @@
+; USB low-speed (1.5 Mbit/s) HOST transaction engine. DRAFT.
+;
+; Needs RTL that does not exist yet: pad synchronizers and the "usb" source
+; (an RX CRC16 checker). See usb_ls_host.md.
+;
+; GPIO 4 = D+, GPIO 5 = D-.  As a 2-bit value {D-,D+}: J (idle) = 2, K = 1, SE0 = 0.
+; 16 state-machine ticks per USB bit.
+;
+; The controller sends commands through the TX FIFO, LSB first. Bits [4:0] of
+; a command word are the address to run, so an all-zero word is a no-op:
+;   TX   {nbits-1 [15:5], tx}   then the packet bits, zero-padded to a full word
+;   RX   {timeout [15:5], rx}   then an ACK: {nbits-1 [10:0]}, packet bits
+;                               (reaches the wires only if CRC16 is good). The
+;                               packet starts at bit 11: words 0x000F, 0x0694
+;   LINE {dirs [8:7], pins [6:5], line}   bus reset, keep-alive, resume
+; Packet bits are SYNC..CRC, already bit-stuffed, before NRZI.
+; RX pushes raw D+ samples, 16 per word, then a partial word, then a status word.
+
+.program usb_ls_host
+
+.set_clkdiv    0x00010B00   ; 25 MHz / 1.043 / 16 = 1.498 Mbit/s
+.set_execctrl  0x04000000   ; JMP_PIN = 4 (D+), FAULT_VEC = 0
+.set_shiftctrl 0x000F0000   ; shift right, autopull and autopush at 16
+.set_pinctrl   0x08220084   ; SET/OUT_COUNT = 2, IN/SET/OUT_BASE = 4
+
+.wrap_target
+dispatch:
+    out pc, 5               ; run the next command (stalls while there is none)
+
+; ---- receive ----
+rx:
+    out y, 11               ; time to wait for a reply, in 1/8 bits
+idle:                       ; tight loop: the first edge sets the sample phase
+    jmp pin rise
+    jmp y-- idle
+    jmp done                ; no reply
+high:                       ; D+ high (K)
+    set y, 6 [7]            ; allow 7 low samples: a 0 and six 1s
+rise:
+    nop [5]                 ; go to the middle of the bit
+sample:
+    in pins, 1              ; mid-bit
+    jmp pin high
+    set x, 5                ; D+ low: watch for a rising edge and resync to it
+poll:
+    jmp pin rise
+    jmp x-- poll
+    jmp y-- sample          ; low for too long: end of packet
+done:
+    push block              ; last partial word
+    in usb, 16              ; status word: {CRC good, 11'b0, samples mod 16}
+    mov x, usb              ; nonzero if CRC good; restarts the checker
+    jmp !x tx_muted         ; bad: run the ACK with the drivers off
+    wait 1 pin 1 [7]        ; good: wait for the device to finish its EOP
+
+; ---- transmit ----
+tx:
+    set pindirs, 3 [11]     ; drive J
+tx_muted:
+    out y, 11               ; bits - 1
+bit:
+    out x, 1
+    jmp !x toggle
+    jmp next                ; 1: hold the level
+toggle:
+    mov pins, ~pins         ; 0: swap J and K
+next:
+    jmp y-- bit [12]
+    nop [1]                 ; make the last bit full length
+    set pins, 0 [31]        ; EOP: SE0 for 2 bits
+    set pins, 2 [15]        ;      J for 1 bit
+    set pindirs, 0          ; release the bus
+    jmp dispatch
+
+; ---- drive the lines directly ----
+line:
+    out pins, 2
+    out pindirs, 2 [28]     ; three LINE words back to back make a keep-alive
+.wrap

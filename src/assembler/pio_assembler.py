@@ -153,6 +153,7 @@ JMP_CONDITIONS = {
 WAIT_SOURCES = {"gpio": 0b00, "pin": 0b01, "irq": 0b10}
 IN_SOURCES = {
     "pins": 0b000, "x": 0b001, "y": 0b010, "null": 0b011,
+    "usb": 0b100,  # Proposed: USB RX status (reserved on RP2040).
     "isr": 0b110, "osr": 0b111,
 }
 OUT_DESTINATIONS = {
@@ -166,6 +167,7 @@ MOV_DESTINATIONS = {
 MOV_OPERATIONS = {"!": 0b01, "~": 0b01, "::": 0b10}
 MOV_SOURCES = {
     "pins": 0b000, "x": 0b001, "y": 0b010, "null": 0b011,
+    "usb": 0b100,  # Proposed: USB RX CRC good (reserved on RP2040).
     "status": 0b101, "isr": 0b110, "osr": 0b111,
 }
 IRQ_MODES = ("set", "nowait", "wait", "clear")
