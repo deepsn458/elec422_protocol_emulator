@@ -54,9 +54,9 @@ and the chip decides whether to send the ACK. What remains is the feeding requir
 | 1 | Two-flop synchronizer on `pad_in` | A4 | `pio_spi_top.sv` | 24-32 | Prototyped |
 | 2 | USB receive checker | A1 | new module, `sm_no_smx_instr.sv` | about 34 | Prototyped |
 | 3 | 8-word TX and RX FIFOs | A2 | `pio_spi_top.sv`, `sm_no_smx_instr.sv` | about 132 | Prototyped |
-| 4 | RX-not-empty and TX-full status | A3 | `pio_spi_top.sv`, `project.v` | 0 | RX-not-empty emulated in the testbench; TX-full not tried |
+| 4 | RX-not-empty and TX-full status | A3 | `pio_spi_top.sv`, `sm_no_smx_instr.sv` | 6 (pin selection) | RX-not-empty emulated in the testbench; TX-full not tried |
 | 5 | End-of-packet (SE0) detection in the checker | A6 | checker, `sm_no_smx_instr.sv` | a few | Not tried |
-| 6 | 16-word TX FIFO and a "go" signal | A5 | `pio_spi_top.sv`, `project.v` | about 128 more than change 3 | Not tried |
+| 6 | 16-word TX FIFO and a "go" signal | A5 | `pio_spi_top.sv`, `sm_no_smx_instr.sv` | about 131 more than change 3 | Not tried |
 
 Estimates count flip-flops only. No version has been synthesized, so the fit in the 6x4 tile area is unknown.
 
@@ -69,13 +69,31 @@ Estimates count flip-flops only. No version has been synthesized, so the fit in 
    - `mov x, usb`: all ones if the CRC is good, else 0. Also restarts the checker.
 3. **8-word FIFOs.** Set `FIFO_DEPTH = 8` and widen `tx_level`/`rx_level` from 3 to 4 bits, including the
    `MOV STATUS` comparison.
-4. **Status signals.** All `uo` pins are assigned, so this needs a pin to be reused: `uo[1]` (MISO output enable) or
-   one of the output GPIOs `uo[7:4]`.
+4. **Status signals.** Routed to any of the output GPIOs `uo[7:4]`, chosen by the program's configuration (see
+   "Pin selection" below).
 5. **SE0 detection.** One option is to use the reserved `WAIT` source 3 to mean "the device's packet has ended, plus a
    minimum gap". It would replace the existing `wait 1 pin 1`, so it needs no extra instruction slot.
-6. **16-word TX FIFO and "go".** Transmission starts only when the whole transaction is loaded, so controller pauses no
-   longer matter. "Go" needs an input, and all `ui` pins are assigned, so it would reuse one of the input GPIOs
-   `ui[6:3]`. `tx_level` needs 5 bits.
+6. **16-word TX FIFO and "go".** While "go" is low, the state machine sees the TX FIFO as empty, so nothing starts.
+   The controller loads the whole transaction, raises "go", and holds it high until the transaction ends. This needs no
+   instruction slot. "Go" can be any of the input GPIOs `ui[6:3]`. `tx_level` needs 5 bits.
+
+### Pin selection
+
+Decided: the status and "go" pins are configurable, not fixed. `PINCTRL` has no free field for this (only four
+scattered unused bits), so the proposal is to use `SHIFTCTRL[15:0]`, which the RTL ignores today:
+
+| Bits | Field | Meaning |
+|---|---|---|
+| `[2]`, `[1:0]` | RX_NE_EN, RX_NE_SEL | Drive RX-not-empty on `uo[4 + SEL]` |
+| `[5]`, `[4:3]` | TX_FULL_EN, TX_FULL_SEL | Drive TX-full on `uo[4 + SEL]` |
+| `[8]`, `[7:6]` | GO_EN, GO_SEL | Gate the TX FIFO with `ui[3 + SEL]` |
+| `[15:9]` | - | Reserved, write 0 |
+
+- All-zero means off, so programs that leave these bits at 0 behave as they do now.
+- An enabled status signal replaces the program's output on that pin. The two status signals must use different pins.
+- The fields load at boot with the rest of the configuration, so the status pins are not valid while a program is
+  being loaded.
+- Example: RX-not-empty on `uo[4]`, TX-full on `uo[5]`, "go" on `ui[3]` is `SHIFTCTRL[15:0] = 0x012C`.
 
 ### Choice to make: how to handle A5
 
