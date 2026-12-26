@@ -7,6 +7,7 @@
 //   * regfile  - scratch registers X (reg 1) and Y (reg 2); reg 0 reads 0
 //   * clockdiv - 16.8 fractional clock divider -> clock enable 'tick'
 //   * program_counter - the PC register
+//   * usb_rx_check - CRC16 check of received USB packets (IN/MOV source 4)
 //
 // The instruction memory (64 x 16-bit words) lives outside this module:
 //   * mem_addr / read_en / instr: the memory is a synchronous SRAM (the IHP
@@ -53,7 +54,12 @@
 //
 // Differences from RP2040: OUT_STICKY, INLINE_OUT_EN and FJOIN are not
 // implemented (EXECCTRL[23:19] holds FAULT_VEC instead of OUT_EN_SEL), and SM_RESTART also clears the OSR contents (RP2040 keeps
-// them). There is no SMx_INSTR (forced instruction) port, and OUT EXEC /
+// them). SHIFTCTRL[15:0] (reserved on RP2040) goes out on host_cfg, and IN
+// and MOV source 4 (reserved on RP2040) read the USB receive checker, which
+// watches every IN PINS, 1 with D+ at IN_BASE and D- at IN_BASE + 1:
+//   IN  source 4: {CRC good, zeros, samples mod 16}
+//   MOV source 4: all ones if the CRC is good, else 0; restarts the checker
+// There is no SMx_INSTR (forced instruction) port, and OUT EXEC /
 // MOV EXEC are not supported: every instruction comes from instruction memory.
 
 `default_nettype none
@@ -62,7 +68,9 @@ module sm_no_smx_instr #(
   parameter logic [1:0] SM_ID = 2'd0,     // state machine number, for IRQ rel
   // Width of X, Y, ISR, OSR, the FIFO words and the GPIO buses. Must be a
   // power of two from 8 to 32 (5-bit instruction fields address up to 32).
-  parameter int DATA_WIDTH = 16
+  parameter int DATA_WIDTH = 16,
+  // Width of tx_level / rx_level: $clog2(FIFO depth) + 1, at most 4.
+  parameter int LEVEL_WIDTH = 3
 ) (
   input  logic        clk,
   input  logic        external_rst,                 // synchronous, active high
@@ -82,13 +90,13 @@ module sm_no_smx_instr #(
   // TX FIFO (host -> SM), first-word fall-through
   input  logic [DATA_WIDTH-1:0] tx_data,   // oldest word, valid when !tx_empty
   input  logic        tx_empty,
-  input  logic [2:0]  tx_level,            // words held, 0..4 (MOV STATUS)
+  input  logic [LEVEL_WIDTH-1:0] tx_level, // words held (MOV STATUS)
   output logic        tx_pop,
 
   // RX FIFO (SM -> host)
   output logic [DATA_WIDTH-1:0] rx_data,
   input  logic        rx_full,
-  input  logic [2:0]  rx_level,
+  input  logic [LEVEL_WIDTH-1:0] rx_level,
   output logic        rx_push,
 
   // GPIO: DATA_WIDTH-bit write masks and data for pin levels and directions
@@ -105,6 +113,9 @@ module sm_no_smx_instr #(
   // cannot do it. Must be the per-cycle (combinational) fault, not a sticky
   // flag, or the SM would be held at FAULT_VEC.
   input  logic        gpio_fault,
+
+  // SHIFTCTRL[15:0]: host interface options, used by the top level
+  output logic [15:0] host_cfg,
 
   // IRQ flags shared by all state machines
   input  logic [7:0]  irq_flags,
@@ -258,6 +269,7 @@ module sm_no_smx_instr #(
   assign in_dir        = shiftctrl[18]; //same as above for isr
   assign autopull      = shiftctrl[17]; // enable or disable autopull
   assign autopush      = shiftctrl[16]; //enable or disable autopush
+  assign host_cfg      = shiftctrl[15:0]; // host interface options (pio_spi_top)
 
   assign sideset_count = (pinctrl[31:29] > 3'd5) ? 3'd5 : pinctrl[31:29]; //num bits to be used as sideset (max 5)
   assign set_count     = (pinctrl[28:26] > 3'd5) ? 3'd5 : pinctrl[28:26]; //how many pins are asserted by set (max 5)
@@ -468,21 +480,47 @@ module sm_no_smx_instr #(
   assign ss_data = rotl(DATA_WIDTH'(ss_value), sideset_base) & ss_mask;
 
   // ---------------------------------------------------------------------------
-  // Operands
+  // USB receive checker
   // ---------------------------------------------------------------------------
 
   logic [DATA_WIDTH-1:0] in_pins;  // GPIOs rotated so IN_BASE is bit 0
+  logic       usb_crc_good;
+  logic [3:0] usb_sample_cnt;
+  logic [DATA_WIDTH-1:0] usb_status;
+
+  usb_rx_check u_usb_rx_check (
+    .clk        (clk),
+    .rst        (rst | restart),
+    .clear      (done && is_mov && mov_srcsel == 3'd4),
+    .sample     (done && is_in && arg1 == 3'd0 && io_count == CW'(1)),
+    .dp         (in_pins[0]),
+    .dm         (in_pins[1]),
+    .crc_good   (usb_crc_good),
+    .sample_cnt (usb_sample_cnt)
+  );
+
+  always_comb begin
+    usb_status = '0;
+    usb_status[3:0] = usb_sample_cnt;
+    usb_status[DATA_WIDTH-1] = usb_crc_good;
+  end
+
+  // ---------------------------------------------------------------------------
+  // Operands
+  // ---------------------------------------------------------------------------
+
   logic [DATA_WIDTH-1:0] status;
   logic [DATA_WIDTH-1:0] in_src, mov_src, mov_val;
 
   assign in_pins = rotr(gpio_in, in_base);
-  assign status  = ({1'b0, (status_sel ? rx_level : tx_level)} < status_n) ? '1 : '0;
+  assign status  = (4'(status_sel ? rx_level : tx_level) < status_n) ? '1 : '0;
 
   always_comb begin
     case (arg1)                  // IN source
       3'd0:    in_src = in_pins;
       3'd1:    in_src = x;
       3'd2:    in_src = y;
+      3'd4:    in_src = usb_status;
       3'd6:    in_src = isr_q;
       3'd7:    in_src = osr_q;
       default: in_src = '0;      // NULL, reserved
@@ -492,6 +530,7 @@ module sm_no_smx_instr #(
       3'd0:    mov_src = in_pins;
       3'd1:    mov_src = x;
       3'd2:    mov_src = y;
+      3'd4:    mov_src = {DATA_WIDTH{usb_crc_good}};
       3'd5:    mov_src = status;
       3'd6:    mov_src = isr_q;
       3'd7:    mov_src = osr_q;

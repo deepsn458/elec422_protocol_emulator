@@ -25,7 +25,7 @@ MODULE_NAMES = $(patsubst tb_%.sv,%,$(notdir $(wildcard $(MODULE_DIR)/tb_*.sv)))
 MODULE_SIM_TARGETS = $(addprefix sim_tb_,$(MODULE_NAMES))
 MODULE_COCOTB_NAMES = $(filter $(MODULE_NAMES),$(patsubst test_%.py,%,$(notdir $(wildcard $(MODULE_DIR)/test_*.py))))
 MODULE_COCOTB_TARGETS = $(addprefix cocotb_tb_,$(MODULE_COCOTB_NAMES))
-SM_SUBMODULE_SOURCES = $(addprefix $(SRC_DIR)/modules/,decode.sv isr.sv osr.sv regfile.sv clockdiv.sv program_counter.sv)
+SM_SUBMODULE_SOURCES = $(addprefix $(SRC_DIR)/modules/,decode.sv isr.sv osr.sv regfile.sv clockdiv.sv program_counter.sv usb_rx_check.sv)
 SM_SIM_EXES = $(addprefix $(SIM_OUTPUTS)/modules/sv/,$(addsuffix .$(WAVEFORM_EXT).vvp,sm sm_no_smx_instr))
 
 # Integration tests wire several modules together. Glue RTL lives in

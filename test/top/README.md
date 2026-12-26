@@ -11,6 +11,7 @@ spi_master ──sclk, cs_n, mosi──► pio_spi_top ──pad_out, pad_oe─�
 |---|---|---|---|
 | `make sim_top_uart` | [tb_uart.sv](tb_uart.sv) | `test/modules/tb_sm_uart.sv` | Full-duplex UART: TX on GPIO 6, RX on GPIO 2 |
 | `make sim_top_i2c` | [tb_i2c.sv](tb_i2c.sv) | `test/modules/tb_sm_i2c.sv` | Open-drain I2C controller: SDA GPIO 4, SCL GPIO 5, target at 0x50 |
+| `make sim_top_usb_ls_host` | [tb_usb_ls_host.sv](tb_usb_ls_host.sv) | - | Low-speed USB host: D+ GPIO 4, D- GPIO 5, device model with clock error. See [usb_ls_host.md](usb_ls_host.md) |
 | `make sim_top_spi` | [tb_spi.sv](tb_spi.sv) | `test/modules/tb_sm_spi.sv` | SPI controller, mode 0, 8 bits: MISO GPIO 4, MOSI 5, SCK 6, CS_N 7, `spi_slave` as the peripheral |
 
 Run them from `test/` (inside the dev container). Waveforms go to `sim_outputs/top/sv/<name>.fst`. [top_tb_common.svh](top_tb_common.svh) holds the shared host helpers: `spi_xfer` (one frame), `spi_reset`, `load_hex`, `check_config` and `spi_load` (40 frames, then checks `loaded`, the instruction memory and an empty TX FIFO).
@@ -34,6 +35,7 @@ After editing a `.pio`, regenerate its image from the repository root:
 python3 src/assembler/pio_assembler.py test/top/assembly/uart.pio -o test/top/programs/uart.hex
 python3 src/assembler/pio_assembler.py test/top/assembly/i2c.pio  -o test/top/programs/i2c.hex
 python3 src/assembler/pio_assembler.py test/top/assembly/spi.pio  -o test/top/programs/spi.hex
+python3 src/assembler/pio_assembler.py test/top/assembly/usb_ls_host.pio -o test/top/programs/usb_ls_host.hex
 ```
 
 **Known assembler gap:** the assembler emits a NOP for `irq` (it treats IRQ as reserved; see the XFAIL rows of `test/integration/assembler_test.py`). The UART program's `irq 4 rel` (slot 26, framing error) is therefore `A042` in `uart.hex`, not `C014`. `tb_uart` accepts either word, prints a NOTE, and then expects the framing-error flag to stay 0. Everything else in the framing test (nothing pushed, TX keeps running, RX recovers) is still checked. Once the assembler encodes `irq`, regenerate `uart.hex`, and the flag checks turn back on.
@@ -195,7 +197,7 @@ Every test also checks these invariants, counted every cycle:
 | `test_full_duplex` | 3, 4 | 8 bytes out while the device sends 8 different bytes in |
 | `test_loopback` | 3, 2.5, 4 (SPI mode 3) | TX looped to RX |
 | `test_rx_framing` | 3, 4 | Low stop bit: nothing pushed, TX still works, RX recovers. IRQ 4 set and stays set, only if the image has the `irq` instruction |
-| `test_rx_fifo_full` | 3 | Host stops sending frames: RX keeps bytes 1–4, drops 5–6, receives again after reading |
+| `test_rx_fifo_full` | 3 | Host stops sending frames: RX keeps bytes 1–8, drops 9–10, receives again after reading |
 
 ### I2C
 
@@ -208,7 +210,7 @@ Every test also checks these invariants, counted every cycle:
 | `test_addr_nak` | 1 | Unanswered address: host sees NAK, bus still works afterwards |
 | `test_stretch` | 1 | Target stretches SCL by 5 and 40 cycles |
 | `test_host_pause` | 1 | Host sends no frames mid-transaction: SCL held low, bus quiet, then continues |
-| `test_rx_full` | 3 | 6 commands back to back, host stops reading: RX FIFO full, SM stalls at `push` with SCL low, nothing lost |
+| `test_rx_full` | 3 | 12 commands back to back, host stops reading: RX FIFO full, SM stalls at `push` with SCL low, nothing lost |
 | `test_timing` | 1, 2 | SCL high time, SDA setup, no SDA change while SCL high |
 
 ### SPI
@@ -219,7 +221,7 @@ Every test also checks these invariants, counted every cycle:
 | `test_idle` | 4 | MISO input and MOSI/SCK/CS_N outputs, CS_N high, SM at `pull`; no-op frames select nothing and return nothing |
 | `test_full_duplex` | 4, 2, 2.5, 4 (SPI mode 3) | 8 bytes out, 8 different peripheral replies back (including 0x00); MOSI bytes on the wire and as decoded by the peripheral |
 | `test_loopback` | 4, 1 | MISO = MOSI, 16 bytes with 4 in flight, so both FIFOs wrap |
-| `test_rx_full` | 4 | 8 bytes back to back, host stops reading: RX FIFO full, SM stalls at `push` with the next byte in ISR and CS_N high, no new transfer, nothing lost; one more byte afterwards |
+| `test_rx_full` | 8 | 12 bytes back to back, host stops reading: RX FIFO full, SM stalls at `push` with the next byte in ISR and CS_N high, no new transfer, nothing lost; one more byte afterwards |
 
 ### Bug injection
 
@@ -249,7 +251,7 @@ Limits of `pio_spi_top` that these tests work around rather than test. None are 
 |---|---|---|---|
 | **No read-only frame.** After `loaded`, every SPI frame pushes its word into the TX FIFO. | A host that only wants to read must still send a word, and the program sees it as data. | A no-op word per program: `16'hFFFF` for UART; a VALID bit for I2C and SPI, costing 2 instructions each. | A frame type (e.g. a header bit or a second chip select) that reads without pushing. |
 | **An empty RX FIFO reads as 0.** | The host can't tell "no data" from a real all-zero word. | Programs start ISR at all ones (`mov isr, ~null`), so a result is never 0. This uses up RX word bits: 16-bit results can't be returned. | Return a status word, or a valid bit, when the RX FIFO is empty. |
-| **No FIFO levels for the host.** | The host can't tell when the TX FIFO is full (words are dropped silently) or how many RX words are waiting. | Hosts pace themselves: UART streams at exactly the line rate, I2C keeps 1 command in flight, SPI at most 4. | Put TX/RX levels in a status word on MISO. |
+| **No FIFO levels for the host**, unless the program enables the status pins (`SHIFTCTRL[5:0]`; only the USB program does). | The host can't tell when the TX FIFO is full (words are dropped silently) or how many RX words are waiting. | Hosts pace themselves: UART streams at exactly the line rate, I2C keeps 1 command in flight, SPI at most 4. | Put TX/RX levels in a status word on MISO. |
 | **TX words dropped silently** when the TX FIFO is full. | Lost data with no error. | The testbench monitors count drops of real words and require 0. | A sticky overflow flag in the status word. |
 | **IRQ flags can't be read or cleared over SPI.** `irq_flags` is a top-level output only, and there is no clear input. | A UART framing error stays set until `rst`, and the SPI host can't see it. | `tb_uart` reads the `irq_flags` output directly, not over SPI. | Status word for reading; a clear command or input. |
 | **One 16-bit word per ~142-clock frame** (host model with `CLK_DIV = 4`). | Bounds the data rate: the UART program needs one TX word per 64 SM cycles, so the clock divisor must be ≥ 2.5. | UART tests use divisors ≥ 2.5. | A faster SPI clock, or a denser UART TX format. |

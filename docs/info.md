@@ -22,7 +22,7 @@ The design has these blocks:
 
   Its configuration registers use the RP2040's `CLKDIV`, `EXECCTRL`,
   `SHIFTCTRL` and `PINCTRL` bit layouts.
-- **Two 4-word FIFOs.** The TX FIFO carries data from the host to the state
+- **Two 8-word FIFOs.** The TX FIFO carries data from the host to the state
   machine (`PULL`/`OUT`). The RX FIFO carries data from the state machine to
   the host (`IN`/`PUSH`).
 - **GPIO controller:** maps the state machine's 16 logical GPIOs to the pins
@@ -66,6 +66,20 @@ The program sees 16 logical GPIOs. Each one has a fixed type:
 For example, `SET_BASE = 4` in `PINCTRL` makes `set pins` drive `uio[0]`
 first.
 
+### Host status pins
+
+A program can put FIFO status on the output-only pins, in place of its own
+output there. The low bits of `SHIFTCTRL` choose the pins (all zero = off):
+
+| `SHIFTCTRL` bits | Meaning |
+|---|---|
+| `[2]`, `[1:0]` = n | RX FIFO not empty, on `uo[4+n]` |
+| `[5]`, `[4:3]` = n | TX FIFO full, on `uo[4+n]` |
+
+Use different pins for the two. Check "TX FIFO full" before starting a frame.
+Check "RX FIFO not empty" while CS_N is low: it then tells whether the word in
+that frame is real data. The pins are valid once the program has booted.
+
 ### GPIO faults
 
 The GPIO controller checks every pin access the program makes. These accesses
@@ -85,7 +99,9 @@ On a fault:
 
 ### Differences from the RP2040 PIO
 
-- There is one state machine, with 16-bit data paths and 4-word FIFOs.
+- There is one state machine, with 16-bit data paths and 8-word FIFOs.
+- `IN` and `MOV` source 4 read a CRC16 checker for received low-speed USB
+  packets, and `SHIFTCTRL[5:0]` selects the host status pins.
 - The program has 32 instruction slots.
 - `OUT EXEC`, `MOV EXEC` and forced instructions are not supported.
 - `EXECCTRL[23:19]` holds the fault handler address instead of

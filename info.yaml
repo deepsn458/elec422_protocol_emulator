@@ -30,6 +30,7 @@ project:
     - "modules/sm_no_smx_instr.sv"
     - "modules/spi_slave.sv"
     - "modules/sram_64x16_bb.sv"
+    - "modules/usb_rx_check.sv"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
 # This section is for the datasheet/website. Use descriptive names (e.g., RX, TX, MOSI, SCL, SEG_A, etc.).

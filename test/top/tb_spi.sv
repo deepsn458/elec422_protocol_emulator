@@ -35,6 +35,7 @@
 
 module tb_spi;
     localparam int W = 16;              // pio_spi_top DATA_WIDTH
+    localparam int DEPTH = 8;           // pio_spi_top FIFO_DEPTH
     localparam int MISO_P = 4;
     localparam int MOSI_P = 5;
     localparam int SCK_P = 6;
@@ -204,7 +205,7 @@ module tb_spi;
                 faults++;
             if (((dut.pins_we | dut.dirs_we | dut.pins_re) & ~SPI_PINS) != '0)
                 pin_err++;
-            if (dut.tx_we && dut.tx_count == 4 && dut.spi_rx_data != CMD_NOP)
+            if (dut.tx_we && dut.tx_count == DEPTH && dut.spi_rx_data != CMD_NOP)
                 tx_drop++;
             if (dut.tx_pop && dut.tx_empty)
                 $fatal(1, "TX FIFO underflow");
@@ -488,7 +489,7 @@ module tb_spi;
         check_clean(what);
     endtask
 
-    // 5. RX FIFO full: the host sends 8 bytes back to back, then sends no
+    // 5. RX FIFO full: the host sends 12 bytes back to back, then sends no
     //    frames for a while, so nothing more is read. (Frames that carry the
     //    later bytes already return the first RX words; run_got counts
     //    them.) The RX FIFO fills, and the SM stalls at "push block" with
@@ -498,13 +499,13 @@ module tb_spi;
         string what;
         int guard, done;
         what = "RX full";
-        reset_all(24'h0400, 0, 0);
+        reset_all(24'h0800, 0, 0);     // div 8: bytes are slower than SPI frames
         p_tx_data = 8'h96;
-        for (int i = 0; i < 8; i++)
-            txb[i] = pattern[i];
-        ntx = 8;
-        win = 8;
-        hold_len = 3000;
+        for (int i = 0; i < DEPTH + 4; i++)
+            txb[i] = pattern[i % 8] ^ 8'(i);
+        ntx = DEPTH + 4;
+        win = DEPTH + 4;
+        hold_len = 10000;
         fork
             run(what);
             begin
@@ -517,8 +518,8 @@ module tb_spi;
                         $fatal(1, "%s: SM never stalled at push (%0d RX words read early)",
                                what, run_got);
                 end
-                done = run_got + 5;     // read early + 4 in the RX FIFO + 1 in ISR
-                check(dut.rx_count, 4, {what, ": RX FIFO full"});
+                done = run_got + DEPTH + 1; // read early + RX FIFO + 1 in ISR
+                check(dut.rx_count, DEPTH, {what, ": RX FIFO full"});
                 check(pc, A_PUSH, {what, ": SM waits at push"});
                 check(dut.u_sm.isr_q, rx_word(8'h96), {what, ": next byte waits in ISR"});
                 check(frame_count, done, {what, ": transfers done before the stall"});
@@ -528,9 +529,9 @@ module tb_spi;
                 check(spi_cs_n, 1, {what, ": CS_N high while stalled"});
             end
         join
-        for (int i = 0; i < 8; i++)
+        for (int i = 0; i < DEPTH + 4; i++)
             check(rxw[i], rx_word(8'h96), $sformatf("%s: RX word %0d", what, i));
-        check_frames(what, 8);
+        check_frames(what, DEPTH + 4);
         // One more byte after recovering.
         txb[0] = pattern[5];
         ntx = 1;

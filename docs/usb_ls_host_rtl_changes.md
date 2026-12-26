@@ -1,10 +1,11 @@
 # Low-speed USB host: what breaks today, and proposed RTL changes
 
-The draft program `test/modules/assembly/usb_ls_host.pio` makes the PIO block a low-speed (1.5 Mbit/s) USB host
+The draft program `test/top/assembly/usb_ls_host.pio` makes the PIO block a low-speed (1.5 Mbit/s) USB host
 between a main controller (SPI) and a USB device. It uses all 32 instruction slots. Program details are in
-[usb_ls_host.md](../test/modules/assembly/usb_ls_host.md).
+[usb_ls_host.md](../test/top/usb_ls_host.md).
 
-None of the RTL changes below are in `src/`. "Prototype" means a scratch copy of the RTL with changes 1-3 and a
+**Status: changes 1-4 are now in `src/`, and `make sim_top_usb_ls_host` tests them. Changes 5 and 6 are not done.**
+Part A describes the RTL before those changes. "Prototype" means a scratch copy of the RTL with changes 1-3 and a
 testbench stand-in for change 4.
 
 ## A. What breaks
@@ -41,7 +42,7 @@ Controller pauses tolerated by the prototype with 8-word FIFOs, pausing in every
 
 | Pause position in the token | OK | Fails |
 |---|---|---|
-| Before its second data word | 5 us | 8 us |
+| Before its second data word | 5 us (limit depends on the SPI frame time) | 8 us |
 | Before the word after that | 8 us | 15 us |
 
 **SPI latency is not in this list.** The controller queues the token, the receive command and the ACK in advance,
@@ -51,10 +52,10 @@ and the chip decides whether to send the ACK. What remains is the feeding requir
 
 | # | Change | Fixes | Files | Added flip-flops (estimate) | Status |
 |---|---|---|---|---|---|
-| 1 | Two-flop synchronizer on `pad_in` | A4 | `pio_spi_top.sv` | 24-32 | Prototyped |
-| 2 | USB receive checker | A1 | new module, `sm_no_smx_instr.sv` | about 34 | Prototyped |
-| 3 | 8-word TX and RX FIFOs | A2 | `pio_spi_top.sv`, `sm_no_smx_instr.sv` | about 132 | Prototyped |
-| 4 | RX-not-empty and TX-full status | A3 | `pio_spi_top.sv`, `sm_no_smx_instr.sv` | 6 (pin selection) | RX-not-empty emulated in the testbench; TX-full not tried |
+| 1 | Two-flop synchronizer on `pad_in` | A4 | `pio_spi_top.sv` | 24-32 | **Done** |
+| 2 | USB receive checker | A1 | new module, `sm_no_smx_instr.sv` | about 34 | **Done** |
+| 3 | 8-word TX and RX FIFOs | A2 | `pio_spi_top.sv`, `sm_no_smx_instr.sv` | about 132 | **Done** |
+| 4 | RX-not-empty and TX-full status | A3 | `pio_spi_top.sv`, `sm_no_smx_instr.sv` | 6 (pin selection) | **Done** |
 | 5 | End-of-packet (SE0) detection in the checker | A6 | checker, `sm_no_smx_instr.sv` | a few | Not tried |
 | 6 | 16-word TX FIFO and a "go" signal | A5 | `pio_spi_top.sv`, `sm_no_smx_instr.sv` | about 131 more than change 3 | Not tried |
 
@@ -62,7 +63,8 @@ Estimates count flip-flops only. No version has been synthesized, so the fit in 
 
 ### Details
 
-1. **Synchronizer.** Adds 2 clocks of input delay for every program. Re-run the existing I2C, SPI and UART tests.
+1. **Synchronizer.** Adds 2 clocks of input delay for every program. Effect on existing tests: at clock divisor 1 the I2C
+   program's bits are 1 clock longer, because it waits for its own SCL to read back high.
 2. **Receive checker.** Watches each `in pins, 1` sample. It finds SYNC, undoes NRZI and bit stuffing, skips the PID,
    runs CRC16, and stops at SE0. The program reads it through source code 4, which is reserved and reads 0 today:
    - `in usb, 16`: `{CRC good, 11'b0, samples mod 16}`
@@ -90,10 +92,12 @@ scattered unused bits), so the proposal is to use `SHIFTCTRL[15:0]`, which the R
 | `[15:9]` | - | Reserved, write 0 |
 
 - All-zero means off, so programs that leave these bits at 0 behave as they do now.
+- RX-not-empty describes the current frame's word while CS_N is low, and the RX FIFO between frames.
+- `GO_EN` and `GO_SEL` are part of change 6 and do nothing yet.
 - An enabled status signal replaces the program's output on that pin. The two status signals must use different pins.
 - The fields load at boot with the rest of the configuration, so the status pins are not valid while a program is
   being loaded.
-- Example: RX-not-empty on `uo[4]`, TX-full on `uo[5]`, "go" on `ui[3]` is `SHIFTCTRL[15:0] = 0x012C`.
+- Example: RX-not-empty on `uo[4]` and TX-full on `uo[5]` is `SHIFTCTRL[15:0] = 0x002C` (`0x012C` with "go" on `ui[3]`).
 
 ### Choice to make: how to handle A5
 
@@ -105,7 +109,7 @@ scattered unused bits), so the proposal is to use `SHIFTCTRL[15:0]`, which the R
 
 ### Recommended order
 
-1. Add changes 1-4, plus the simulation as a repo test. This is the smallest set that passed.
+1. Done: changes 1-4, plus the simulation as a repo test.
 2. Add change 5 and confirm that the ACK starts 2-7.5 bit times after the device's packet.
 3. Synthesize with 8-word and 16-word TX FIFOs, then choose between DMA and change 6 based on area.
 

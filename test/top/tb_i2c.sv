@@ -34,6 +34,7 @@
 
 module tb_i2c;
     localparam int W = 16;              // pio_spi_top DATA_WIDTH
+    localparam int DEPTH = 8;           // pio_spi_top FIFO_DEPTH
     localparam int SDA = 4;             // SDA pin: SET_BASE, OUT_BASE, IN_BASE
     localparam int SCL = 5;             // SCL pin: SIDESET_BASE, JMP_PIN, IN_BASE + 1
     localparam [W-1:0] BUS = (1 << SDA) | (1 << SCL);
@@ -133,7 +134,7 @@ module tb_i2c;
                 dir_err++;
             if (fault)
                 faults++;
-            if (dut.tx_we && dut.tx_count == 4 && dut.spi_rx_data != CMD_NOP)
+            if (dut.tx_we && dut.tx_count == DEPTH && dut.spi_rx_data != CMD_NOP)
                 tx_drop++;
         end
 
@@ -409,7 +410,10 @@ module tb_i2c;
         period_err = 0;
         stray_clk = 0;
         scl_low_max = 0;
-        period_exp = (stretch_cycles == 0) ? BIT * div_int : 0;
+        // The SM sees its own SCL release through the pad synchronizer. At
+        // div 1 that is one cycle too late for "wait 1 pin SCL", so it waits
+        // one more, as if the target had stretched SCL.
+        period_exp = (stretch_cycles == 0) ? BIT * div_int + (div_int == 1) : 0;
         ntx = 0;
         win = 1;
         tx_gap_at = -1;
@@ -725,7 +729,7 @@ module tb_i2c;
             check(tmem[8'h60 + i], pattern[i], $sformatf("%s: target byte %0d", what, i));
     endtask
 
-    // 9. RX FIFO full: the host sends all 6 commands of a write back to back
+    // 9. RX FIFO full: the host sends all 12 commands of a write back to back
     //    (the TX FIFO holds them), then sends no frames for a while, so
     //    nothing is read. The RX FIFO fills, and the SM stalls at "push
     //    block" with SCL low until the host reads. Nothing is lost.
@@ -734,34 +738,34 @@ module tb_i2c;
         what = "RX full";
         reset_all(24'h0300, 0, 0, 0);   // div 3: bytes are slower than SPI frames
         fill_tmem(8'h00);
-        for (int i = 0; i < 4; i++)
-            wbuf[i] = pattern[6 + i];
-        xfer_write(TGT_ADDR, 8'hA0, 4); // 6 bytes on the bus
-        win = 6;
-        hold_len = 4000;
+        for (int i = 0; i < DEPTH + 2; i++)
+            wbuf[i] = pattern[i % 8] ^ 8'(i);
+        xfer_write(TGT_ADDR, 8'hA0, DEPTH + 2); // DEPTH + 4 bytes on the bus
+        win = DEPTH + 4;
+        hold_len = 8000;
         fork
             run(what);
             begin
                 while (!in_hold)
                     step(1);
-                step(3500);
-                check(dut.rx_count, 4, {what, ": RX FIFO full"});
+                step(7000);
+                check(dut.rx_count, DEPTH, {what, ": RX FIFO full"});
                 check(pc, A_PUSH, {what, ": SM waits at push"});
                 check(dut.u_sm.stall, 1, {what, ": push stalled"});
                 check(scl, 0, {what, ": SCL held low"});
-                // The RX words read so far, 4 in the FIFO, and the byte
+                // The RX words read so far, DEPTH in the FIFO, and the byte
                 // waiting to be pushed.
-                check(bus_log.size(), 1 + run_got + 4 + 1, {what, ": bus events so far"});
+                check(bus_log.size(), 1 + run_got + DEPTH + 1, {what, ": bus events so far"});
             end
         join
         check_bus(what);
-        for (int i = 0; i < 4; i++)
-            check(tmem[8'hA0 + i], pattern[6 + i], $sformatf("%s: target byte %0d", what, i));
+        for (int i = 0; i < DEPTH + 2; i++)
+            check(tmem[8'hA0 + i], pattern[i % 8] ^ 8'(i), $sformatf("%s: target byte %0d", what, i));
     endtask
 
     // 10. Bit timing: inside a byte SDA only changes while SCL is low (else
     //     the monitor would log a false START/STOP), SCL is high for exactly
-    //     8 * div clocks, and data is stable from 4 * div clocks before SCL
+    //     8 * div clocks (9 at div 1, see reset_all), and data is stable from 4 * div clocks before SCL
     //     rises until SCL falls.
     int t_hi_err, t_setup_err;
     task automatic test_timing(input int div);
@@ -797,7 +801,7 @@ module tb_i2c;
                     end
                     if (scl_q && !scl) begin
                         fall_t = cyc;
-                        if (in_byte && fall_t - rise_t != 8 * div)
+                        if (in_byte && fall_t - rise_t != 8 * div + (div == 1))
                             t_hi_err++;
                         in_byte = 1;    // first fall is the end of START
                     end

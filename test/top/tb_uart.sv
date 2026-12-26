@@ -36,6 +36,7 @@
 
 module tb_uart;
     localparam int W = 16;              // pio_spi_top DATA_WIDTH
+    localparam int DEPTH = 8;           // pio_spi_top FIFO_DEPTH
     localparam int TXP = 6;             // TX pin (bidirectional GPIO)
     localparam int RXP = 2;             // RX pin (input-only GPIO)
     localparam [W-1:0] BIDIR = 16'h0FF0;
@@ -131,7 +132,7 @@ module tb_uart;
                 both_low++;
             if (fault)
                 faults++;
-            if (dut.tx_we && dut.tx_count == 4 && dut.spi_rx_data != TX_IDLE)
+            if (dut.tx_we && dut.tx_count == DEPTH && dut.spi_rx_data != TX_IDLE)
                 tx_drop++;
         end
 
@@ -572,7 +573,7 @@ module tb_uart;
     endtask
 
     // 7. RX FIFO full: the host stops sending frames, so nothing is read.
-    //    PUSH is non-blocking: bytes 1-4 are kept, later ones are dropped, and
+    //    PUSH is non-blocking: bytes 1-DEPTH are kept, later ones are dropped, and
     //    the SM never stalls.
     task automatic test_rx_fifo_full(input int div);
         reg [7:0] b;
@@ -584,17 +585,17 @@ module tb_uart;
         loopback = 0;
         stream_stop();
         step(5);
-        for (int i = 0; i < 6; i++)
-            drive_frame(other[i], bc, 1);
+        for (int i = 0; i < DEPTH + 2; i++)
+            drive_frame(other[i % 8] ^ 8'(i), bc, 1);
         step(4 * bc);
-        check(dut.rx_count, 4, {what, ": RX FIFO holds 4"});
+        check(dut.rx_count, DEPTH, {what, ": RX FIFO full"});
         stream_start();
-        for (int i = 0; i < 4; i++) begin
+        for (int i = 0; i < DEPTH; i++) begin
             rx_get(b, 3 * word_t + 400);
-            check(b, other[i], $sformatf("%s: byte %0d", what, i));
+            check(b, other[i % 8] ^ 8'(i), $sformatf("%s: byte %0d", what, i));
         end
         step(4 * word_t + 400);
-        check(rxq.size(), 0, {what, ": bytes 5 and 6 were dropped"});
+        check(rxq.size(), 0, {what, ": the last 2 bytes were dropped"});
         drive_frame(8'h3C, bc, 1);
         rx_get(b, 4 * bc + 3 * word_t + 400);
         check(b, 8'h3C, {what, ": receives again after reading"});

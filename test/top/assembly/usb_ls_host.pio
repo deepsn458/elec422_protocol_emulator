@@ -1,7 +1,7 @@
-; USB low-speed (1.5 Mbit/s) HOST transaction engine. DRAFT.
+; USB low-speed (1.5 Mbit/s) HOST transaction engine. See ../usb_ls_host.md.
 ;
-; Needs RTL that does not exist yet: pad synchronizers and the "usb" source
-; (an RX CRC16 checker). See usb_ls_host.md.
+; The "usb" source is the RX CRC16 checker (src/modules/usb_rx_check.sv).
+; Host status pins: RX not empty on GPIO 12 (uo[4]), TX full on GPIO 13 (uo[5]).
 ;
 ; GPIO 4 = D+, GPIO 5 = D-.  As a 2-bit value {D-,D+}: J (idle) = 2, K = 1, SE0 = 0.
 ; 16 state-machine ticks per USB bit.
@@ -20,7 +20,7 @@
 
 .set_clkdiv    0x00010B00   ; 25 MHz / 1.043 / 16 = 1.498 Mbit/s
 .set_execctrl  0x04000000   ; JMP_PIN = 4 (D+), FAULT_VEC = 0
-.set_shiftctrl 0x000F0000   ; shift right, autopull and autopush at 16
+.set_shiftctrl 0x000F002C   ; shift right, autopull and autopush at 16, status pins
 .set_pinctrl   0x08220084   ; SET/OUT_COUNT = 2, IN/SET/OUT_BASE = 4
 
 .wrap_target

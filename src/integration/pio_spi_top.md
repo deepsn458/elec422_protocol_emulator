@@ -9,7 +9,7 @@ The host controller (`spi_master.sv`) is **not** inside `pio_spi_top`. It's a
 test-only model that `tb_pio_spi_top.sv` connects to the top's SPI pins. It
 appears in the diagrams below because it's the other end of every SPI frame.
 
-Parameters as instantiated: `DATA_WIDTH = 16`, `FIFO_DEPTH = 4`,
+Parameters as instantiated: `DATA_WIDTH = 16`, `FIFO_DEPTH = 8`,
 `IMEM_XFER_CNT = 40`, `SYNC_STAGES = 2`.
 
 ## Block diagram
@@ -193,7 +193,8 @@ There is no IRQ block yet. `irq_flags` is an 8-bit register in the top:
 ## Notes
 
 - **Pin map mismatch:** PR #22 changed `gpio_controller`'s defaults to a 20-pin map (0–4 input, 5–12 bidirectional, 13–19 output). `pio_spi_top` still passes the old 16-pin map explicitly. That's consistent inside this top, but needs updating if this top moves to the 20-pin layout.
-- **No pad synchronizer:** `pad_in` reaches `gpio_in` with no synchronizer. Only the SPI inputs are synchronized.
+- **Pad synchronizer:** `pad_in` goes through `SYNC_STAGES` (2) flip-flops before the GPIO controller, so programs see pins 2 clocks late. A program that waits for its own output to read back can take one more cycle at a clock divisor of 1.
+- **Host status pins:** `SHIFTCTRL[5:0]` can put "RX FIFO not empty" and "TX FIFO full" on GPIOs 12-15. See the header of `pio_spi_top.sv`.
 - **Tests that cover these connections:**
   - `tb_pio_spi_top.sv`: end to end, with the host master.
   - `tb_spi_imem_sm.sv`: load and boot.

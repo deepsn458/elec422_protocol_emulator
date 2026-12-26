@@ -24,6 +24,24 @@
 // rising pop nothing. cs_n must rise between words (spi_master does): with
 // cs_n held low, spi_slave reloads tx_data on the last bit, before the pop.
 //
+// Host status pins: every running frame pushes a word and an empty RX FIFO
+// reads as 0, so a host that streams data needs to see the FIFO state.
+// SHIFTCTRL[15:0] can put it on the output-only GPIOs, in place of the
+// program's output (all zero = off):
+//   [2] enable, [1:0] pin n: RX FIFO not empty on GPIO STATUS_BASE + n
+//   [5] enable, [4:3] pin n: TX FIFO full on GPIO STATUS_BASE + n
+//   [15:6] reserved, write 0
+// The two must use different pins, and are registered (glitch free).
+//   * TX full: check before starting a frame. Only frames fill the FIFO, so
+//     it cannot become full in between.
+//   * RX not empty: while cs_n is low it says whether THIS frame's miso word
+//     came from the RX FIFO, so check it during the frame. (A word can arrive
+//     just as a frame starts, so a check before the frame can miss it.)
+//     Between frames it follows the RX FIFO.
+//
+// Pads are asynchronous to clk: pad_in passes through SYNC_STAGES flip-flops
+// before the GPIO controller.
+//
 // TX FIFO fall-through: the SM pops and reads tx_data in the same cycle, so
 // tx_data comes from fifo.sv's interim combinational `head` port (see
 // tb_imem_to_gpio.sv). The RX FIFO also feeds spi_slave from `head`.
@@ -36,9 +54,10 @@
 module pio_spi_top #(
     parameter logic [1:0] SM_ID   = 2'd0,
     parameter int DATA_WIDTH      = 16,
-    parameter int FIFO_DEPTH      = 4,
+    parameter int FIFO_DEPTH      = 8,       // power of two, at most 8
     parameter int IMEM_XFER_CNT   = 40,      // 32 program slots + 8 config words
-    parameter int SYNC_STAGES     = 2,       // must match spi_slave's
+    parameter int SYNC_STAGES     = 2,       // SPI inputs and pads
+    parameter int STATUS_BASE     = 12,      // first GPIO that can carry host status
     // GPIO pin map for the 16-bit SPI integration
     parameter logic [DATA_WIDTH-1:0] IN_ONLY  = 16'h000F,
     parameter logic [DATA_WIDTH-1:0] BIDIR    = 16'h0FF0,
@@ -215,6 +234,14 @@ module pio_spi_top #(
     // ------------------------------------------------------------------------
     logic [DATA_WIDTH-1:0] gpio_in, pins_re, pins_we, pins_wdata, dirs_we, dirs_wdata;
     logic                  gpio_fault;
+    logic [DATA_WIDTH-1:0] pad_sync [SYNC_STAGES];
+    logic [DATA_WIDTH-1:0] gpio_out;
+
+    always_ff @(posedge clk) begin
+        pad_sync[0] <= pad_in;
+        for (int i = 1; i < SYNC_STAGES; i++)
+            pad_sync[i] <= pad_sync[i-1];
+    end
 
     gpio_controller #(
         .DATA_WIDTH(DATA_WIDTH),
@@ -235,10 +262,32 @@ module pio_spi_top #(
         .clr_fault(clr_fault),
         .fault(fault),
         .fault_cause(fault_cause),
-        .pad_in(pad_in),
-        .pad_out(pad_out),
+        .pad_in(pad_sync[SYNC_STAGES-1]),
+        .pad_out(gpio_out),
         .pad_oe(pad_oe)
     );
+
+    // Host status pins (SHIFTCTRL[5:0], see the header)
+    logic [15:0] host_cfg;
+    logic        rx_ready_q, tx_full_q;
+
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            rx_ready_q <= 1'b0;
+            tx_full_q  <= 1'b0;
+        end else begin
+            rx_ready_q <= cs_n_s ? ~rx_empty : miso_word_valid;
+            tx_full_q  <= (tx_count == (DEPTH_BITS+1)'(FIFO_DEPTH));
+        end
+    end
+
+    always_comb begin
+        pad_out = gpio_out;
+        for (int i = 0; i < 4; i++) begin
+            if (host_cfg[2] && host_cfg[1:0] == 2'(i)) pad_out[STATUS_BASE + i] = rx_ready_q;
+            if (host_cfg[5] && host_cfg[4:3] == 2'(i)) pad_out[STATUS_BASE + i] = tx_full_q;
+        end
+    end
 
     // ------------------------------------------------------------------------
     // IRQ flags
@@ -253,7 +302,11 @@ module pio_spi_top #(
     // ------------------------------------------------------------------------
     // State machine
     // ------------------------------------------------------------------------
-    sm_no_smx_instr #(.SM_ID(SM_ID), .DATA_WIDTH(DATA_WIDTH)) u_sm (
+    sm_no_smx_instr #(
+        .SM_ID(SM_ID),
+        .DATA_WIDTH(DATA_WIDTH),
+        .LEVEL_WIDTH(DEPTH_BITS + 1)
+    ) u_sm (
         .clk(clk),
         .external_rst(rst),
         .imem_loaded(loaded),
@@ -265,11 +318,11 @@ module pio_spi_top #(
         .instr(instr),
         .tx_data(tx_data),
         .tx_empty(tx_empty),
-        .tx_level(3'(tx_count)),
+        .tx_level(tx_count),
         .tx_pop(tx_pop),
         .rx_data(rx_data),
         .rx_full(rx_full),
-        .rx_level(3'(rx_count)),
+        .rx_level(rx_count),
         .rx_push(rx_push),
         .gpio_in(gpio_in),
         .pins_we(pins_we),
@@ -278,6 +331,7 @@ module pio_spi_top #(
         .dirs_wdata(dirs_wdata),
         .pins_re(pins_re),
         .gpio_fault(gpio_fault),
+        .host_cfg(host_cfg),
         .irq_flags(irq_flags),
         .irq_set(irq_set),
         .irq_clr(irq_clr)
